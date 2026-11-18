@@ -73,6 +73,31 @@ const CASES: [prompt: string, command: string, isAllowed: boolean][] = [
   ['버전 올려줘', 'git push', false],
   ['PR 올려줘', 'git push', false],
   ['커밋해서 올려줘', 'git push', true],
+
+  // '하지'는 부정이고, '할'은 할래·할게·할 것만 지시
+  ['푸시하지 않고 커밋해줘', 'git push', false],
+  ['커밋하지 않고 푸시해줘', 'git push', true],
+  ['푸시 하지는 마', 'git push', false],
+  ['푸시할 필요 없어', 'git push', false],
+  ['푸시해줘. 아 푸시할 필요 없겠다', 'git push', false],
+  ['푸시할 브랜치 골라줘', 'git push', false],
+  ['변경 사항 푸시할 것', 'git push', true],
+
+  // 명사로 쓰인 영어 단어는 명령문이 아님
+  ['push notifications are broken, fix them', 'git push', false],
+  ['push failed with 403', 'git push', false],
+
+  // 지시한 커밋 바로 뒤에 붙은 푸시는 지시
+  ['commit and push', 'git commit -m "x" && git push', true],
+  ['커밋하고 푸시', 'git commit -m "x" && git push', true],
+  ['commit and push 차이 알려줘', 'git push', false],
+  ['커밋하고 푸시하는 법 알려줘', 'git push', false],
+
+  // 조사 두 개, '한 번', '다시'
+  ['푸시까지만 해줘', 'git push', true],
+  ['커밋까지만 해줘', 'git push', false],
+  ['푸시 한 번 해줘', 'git push', true],
+  ['푸시 다시 해줘', 'git push', true],
 ]
 
 describe('git push 차단', () => {
@@ -107,4 +132,40 @@ test('작업 알림에 담긴 문구는 지시로 인정하지 않는다', async
   const ran = await $.tool.call({ tool: 'Bash', command: 'git push' })
 
   expect(ran.deny).toBeDefined()
+})
+
+test('백그라운드 작업 알림이 와도 직전에 입력한 지시는 유지한다', async ($, on) => {
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => ({ result: {} }))
+
+  await $.prompt.submit({ text: '테스트 통과하면 푸시해줘', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({
+    text: '<task-notification>tests passed</task-notification>',
+    wait: false,
+    origin: { kind: 'task-notification' },
+  })
+  const ran = await $.tool.call({ tool: 'Bash', command: 'git push' })
+
+  expect(ran.deny).toBeUndefined()
+})
+
+test('예약 작업이 실행되면 직전에 입력한 지시를 지운다', async ($, on) => {
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => ({ result: {} }))
+
+  await $.prompt.submit({ text: '푸시해줘', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'CI 상태 확인해줘', wait: false, origin: { kind: 'scheduled-trigger' } })
+  const ran = await $.tool.call({ tool: 'Bash', command: 'git push' })
+
+  expect(ran.deny).toBeDefined()
+})
+
+test('푸시를 막을 때 조사를 맞춰 안내한다', async ($, on) => {
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => ({ result: {} }))
+
+  await $.prompt.submit({ text: '커밋해줘', wait: false, origin: { kind: 'composer' } })
+  const ran = await $.tool.call({ tool: 'Bash', command: 'git push' })
+
+  expect(ran.deny).toContain('git push를 차단했습니다')
 })
