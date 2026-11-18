@@ -12,6 +12,7 @@ hooks/
   hooks.json         hooks 모듈 지정
   register.ts        모든 mod를 등록하는 진입 모듈
 mods/<이름>/         mod별 코드와 테스트
+shared/              여러 mod가 같이 쓰는 코드와 테스트
 types/index.d.ts     mod가 쓰는 상태($.state)의 타입
 skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (추가할 때 만듦)
 ```
@@ -89,6 +90,7 @@ Contact: 홍길동 (gildong@example.com)
 - 모델과 effort는 커밋을 실행한 루프의 마지막 모델 요청에서 읽습니다. subagent가 커밋하면 그 subagent의 값이 들어갑니다.
   - 모델을 아직 요청하지 않았다면 세션 모델과 `CLAUDE_EFFORT`를 씁니다. effort를 알 수 없으면 괄호를 생략합니다.
 - 연락처는 커밋할 저장소의 `git config user.name`, `user.email`입니다. `git -C <경로> commit`이면 그 경로에서 읽고, 둘 다 비어 있으면 `Contact` 줄을 생략합니다.
+- 명령에 같은 키의 `--trailer`를 이미 적었으면 그 줄은 붙이지 않습니다. 메시지 파일(`-F`)이나 amend로 이미 들어 있는 같은 줄은 git이 건너뜁니다.
 - 사용자가 터미널에서 직접 하는 커밋에는 붙지 않습니다.
 - Claude Code가 기본으로 붙이는 `Co-Authored-By` 줄을 없애려면 `~/.claude/settings.json`에 다음 설정을 넣습니다.
 

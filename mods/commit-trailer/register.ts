@@ -1,4 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { modelLabel } from '../../shared/model'
 
 // git 뒤의 전역 옵션(-C path, -c k=v 등)을 건너뛰어 commit 하위 명령을 찾는다. commit-tree 같은 다른 명령은 제외한다.
 const GIT_COMMIT = /\bgit\b((?:\s+-\S+(?:\s+(?!commit\b)[^\s-]\S*)?)*)\s+commit(?![\w-])/g
@@ -14,13 +15,11 @@ type Step = { model: string; effort?: string }
 // 루프(메인, subagent)마다 마지막 모델 요청의 모델과 effort. 커밋한 루프의 값을 쓴다.
 const steps = new Map<string, Step>()
 
+// claude-opus-5-5 → Claude Opus 5.5. 모르는 형식이면 id를 그대로 쓴다.
 const formatModel = (model: string) => {
-  const match = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model)
-  if (!match) return model
+  const label = modelLabel(model)
 
-  const [, family = '', major, minor] = match
-
-  return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}.${minor}`
+  return label === undefined ? model : `Claude ${label}`
 }
 
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
@@ -47,7 +46,15 @@ const contact = async ($: EngineInterface, cwd: string | undefined) => {
   return email ? `${name} (${email})`.trim() : name
 }
 
-const hasTrailer = (text: string, key: string) => new RegExp(`(?:^|[\\s'"])${key}\\s*:`, 'i').test(text)
+// 명령에 --trailer로 이미 적은 키(소문자). 커밋 메시지 본문의 'Contact:' 같은 글자는 세지 않는다.
+const TRAILER_ARG = /--trailer(?:=|\s+)(?:'([^']*)'|"([^"]*)"|(\S+))/g
+
+const writtenKeys = (text: string) =>
+  new Set(
+    [...text.matchAll(TRAILER_ARG)].map(match =>
+      (match[1] ?? match[2] ?? match[3] ?? '').split(/[:=]/)[0]?.trim().toLowerCase(),
+    ),
+  )
 
 type StepEvent = { agentId?: string; model: string; effort?: unknown }
 
@@ -69,11 +76,11 @@ export const register: Register = on => {
       const dir = GIT_DIR.exec(match[1] ?? '')
       const cwd = dir ? (dir[1] ?? dir[2] ?? dir[3]) : undefined
       const end = (match.index ?? 0) + match[0].length
-      // 이 commit 명령에 이미 적힌 trailer는 다시 붙이지 않는다. git은 바로 옆의 같은 trailer만 합치므로 두 번씩 남는다.
-      const written = command.slice(end, commits[index + 1]?.index ?? command.length)
+      // 이 commit 명령에 --trailer로 이미 적은 키는 다시 붙이지 않는다. git은 바로 옆의 같은 trailer만 합치므로 두 번씩 남는다.
+      const written = writtenKeys(command.slice(end, commits[index + 1]?.index ?? command.length))
       const who = await contact($, cwd)
       const trailers = [`Coworked-By: ${by}`, ...(who ? [`Contact: ${who}`] : [])].filter(
-        trailer => !hasTrailer(written, trailer.slice(0, trailer.indexOf(':'))),
+        trailer => !written.has(trailer.slice(0, trailer.indexOf(':')).toLowerCase()),
       )
       if (trailers.length === 0) continue
 

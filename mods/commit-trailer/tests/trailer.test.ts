@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 const STEP = { turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 }
 const SKIP = '-c trailer.ifexists=addIfDifferent'
-const CONTACT =`--trailer 'Contact: 홍길동 (gildong@example.com)'`
+const CONTACT = `--trailer 'Contact: 홍길동 (gildong@example.com)'`
 
-type Env = Parameters<Parameters<typeof test>[1]>
+type Env = Parameters<TestBody>
 
 // git config 값과 Bash로 넘어간 명령을 기록한다.
 const setup = async ($: Env[0], on: Env[1], config: Record<string, string> = {}, envEffort?: string) => {
@@ -137,6 +138,26 @@ test('이미 적힌 trailer만 빼고 나머지는 붙인다', async ($, on) => 
   await $.tool.call({ tool: 'Bash', command: `git commit --trailer 'contact: 다른 사람' -m "x"` })
 
   expect(ran[0]).toBe(`git ${SKIP} commit --trailer 'Coworked-By: Claude Opus 5.5 (high)' --trailer 'contact: 다른 사람' -m "x"`)
+})
+
+test('메시지 본문에 Contact: 글자가 있어도 trailer는 모두 붙인다', async ($, on) => {
+  const { ran, step } = await setup($, on)
+  await step({ effort: 'high' })
+
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "docs: README의 Contact: 설명 고침"' })
+
+  expect(ran[0]).toBe(
+    `git ${SKIP} commit --trailer 'Coworked-By: Claude Opus 5.5 (high)' ${CONTACT} -m "docs: README의 Contact: 설명 고침"`,
+  )
+})
+
+test('부 버전이 없는 모델 id는 날짜를 버전으로 읽지 않는다', async ($, on) => {
+  const { ran, step } = await setup($, on)
+  await step({ model: 'claude-sonnet-4-20250514', effort: 'high' })
+
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
+
+  expect(ran[0]).toContain(`'Coworked-By: Claude Sonnet 4 (high)'`)
 })
 
 test('trailer가 적힌 커밋과 적히지 않은 커밋을 따로 판단한다', async ($, on) => {
