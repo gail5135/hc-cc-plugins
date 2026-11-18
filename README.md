@@ -129,41 +129,34 @@ Contact: 홍길동 (gildong@example.com)
 
 ## 설치
 
-저장소를 받아 마켓플레이스로 등록한 뒤 플러그인을 설치합니다.
+GitHub 저장소를 마켓플레이스로 등록한 뒤 플러그인을 설치합니다.
 
 ```sh
-git clone https://github.com/gail5135/hc-cc-plugins.git ~/.claude/hc-cc-plugins
-claude plugin marketplace add ~/.claude/hc-cc-plugins
+claude plugin marketplace add gail5135/hc-cc-plugins
 claude plugin install hc-cc-plugins@hc-cc-plugins
 ```
 
 설치한 뒤 Claude Code를 재시작하거나 `/reload-plugins`를 실행합니다.
 
-플러그인은 등록한 폴더를 직접 읽으므로 폴더를 지우거나 옮기면 동작하지 않습니다.
-
 ### 갱신
 
-원격에 올라간 변경을 받아 마켓플레이스를 갱신한 뒤 `/reload-plugins`를 실행합니다.
+`.claude-plugin/plugin.json`의 `version`을 올린 커밋이 원격에 push되어 있어야 새 버전으로 받습니다. `/plugin` 화면에서 업데이트하거나 다음 명령을 실행한 뒤, 재시작하거나 `/reload-plugins`를 실행합니다.
 
 ```sh
-git -C ~/.claude/hc-cc-plugins pull
 claude plugin marketplace update hc-cc-plugins
+claude plugin update hc-cc-plugins@hc-cc-plugins
 ```
 
-### mod를 따로 설치했던 경우 (0.1.x)
+### 로컬 폴더로 등록했던 경우
 
-예전처럼 `usage-panel`, `git-guard`, `commit-trailer`를 따로 설치했다면, 먼저 셋을 지운 뒤 갱신하고 새 플러그인을 설치합니다. 갱신을 먼저 하면 예전 플러그인이 가리키던 폴더가 사라져 그 사이에 mod가 동작하지 않습니다.
+예전 안내대로 `~/.claude/hc-cc-plugins` 폴더를 마켓플레이스로 등록했다면, 마켓플레이스를 갱신해도 원격의 변경을 받아 오지 않습니다. 지우고 GitHub 저장소로 다시 등록합니다.
 
 ```sh
-claude plugin uninstall usage-panel@hc-cc-plugins
-claude plugin uninstall git-guard@hc-cc-plugins
-claude plugin uninstall commit-trailer@hc-cc-plugins
-git -C ~/.claude/hc-cc-plugins pull
-claude plugin marketplace update hc-cc-plugins
+claude plugin uninstall hc-cc-plugins@hc-cc-plugins
+claude plugin marketplace remove hc-cc-plugins
+claude plugin marketplace add gail5135/hc-cc-plugins
 claude plugin install hc-cc-plugins@hc-cc-plugins
 ```
-
-상태 키가 플러그인 이름 아래로 옮겨져서, 패널의 질문 로그처럼 세션에 쌓인 값은 한 번 초기화됩니다.
 
 ## 개발
 
