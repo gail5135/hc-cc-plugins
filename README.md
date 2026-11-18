@@ -20,6 +20,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 - 플러그인 하나에는 hooks 모듈을 하나만 둘 수 있습니다. 그래서 각 mod는 `register`를 내보내고, `hooks/register.ts`가 이를 차례로 부릅니다.
 - matcher 없는 같은 이벤트(`turn.step` 등)는 플러그인마다 한 번만 걸 수 있습니다. 여러 mod가 같은 이벤트를 써야 하면, 각 mod는 처리 함수를 `function` 선언으로 내보내고 `hooks/register.ts`에서 훅 하나로 묶습니다.
 - 상태 키는 모두 `plugin: 'hc-cc-plugins'` 아래에 둡니다. mod끼리 키 이름이 겹치지 않게 하고, 새 키는 `types/index.d.ts`에 선언합니다.
+- 엔진은 mod가 어떤 상태를 읽고 쓰는지 소스에서 찾아냅니다. 그래서 `read`, `update`에는 atom을 직접 넘겨야 하고, atom을 인자로 받는 공용 함수를 만들면 모듈이 로드되지 않습니다.
 
 ## Mods
 
@@ -37,7 +38,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 - 모델과 effort, 컨텍스트, 5시간·주간 한도, 비용
 - Vite 개발 서버의 proxy preset(5173 포트)과 현재 브랜치
 - 실행 중이거나 끝난 subagent. 누르면 해당 화면으로 이동합니다.
-- 이번 세션에서 만든 워크트리별 커밋. 해시를 누르면 원격 저장소의 웹 커밋 페이지가 열립니다. GitHub, GitLab(호스트 이름에 `gitlab`이 있을 때), Bitbucket Cloud, Azure DevOps를 구분하고, 다른 호스트는 Gitea·Forgejo처럼 `/commit/<해시>` 주소로 엽니다. 원격이 없으면 링크 없이 표시합니다.
+- 이번 세션에서 만든 워크트리별 커밋. 작성자 이메일이 지금 git 사용자(`git var GIT_AUTHOR_IDENT`)의 이메일과 같은 커밋만 모읍니다. 해시를 누르면 원격 저장소의 웹 커밋 페이지가 열립니다. GitHub, GitLab(호스트 이름에 `gitlab`이 있을 때), Bitbucket Cloud, Azure DevOps를 구분하고, 다른 호스트는 Gitea·Forgejo처럼 `/commit/<해시>` 주소로 엽니다. 원격이 없으면 링크 없이 표시합니다.
   - 커밋 목록은 Claude가 Bash나 PowerShell로 git 명령을 실행한 뒤에만 다시 읽습니다. 주기적으로는 읽지 않습니다. 다른 터미널에서 만든 커밋은 다음 git 명령이나 `/usage-panel`에서 반영됩니다.
   - 15초마다 실행하던 git을 줄이려고 이렇게 바꿨습니다. git은 워크트리마다 실행되고, Windows에서는 프로세스 생성이 멈추면 세션 전체가 멈춥니다.
 - 질문 로그. 누르면 해당 질문 위치로 이동합니다.

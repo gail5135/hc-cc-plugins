@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
+import { modelLabel } from '../../shared/model'
 import type { AgentRow, AskedQuestion, CommitGroup, UsageSnapshot } from '../../types'
 
 const PANE = 'usage-panel'
@@ -111,11 +112,13 @@ const describeBranch = async ($: EngineInterface) => {
   return head.exitCode === 0 ? `detached ${head.stdout.trim()}` : ''
 }
 
+// 상태는 쓸 때마다 패널을 다시 그리므로, 주기적으로 읽는 refresh 함수들은 값이 바뀌었을 때만 쓴다.
+// 엔진이 어떤 상태를 읽고 쓰는지 소스에서 찾아내므로 read와 update에는 atom을 직접 넘긴다(atom을 받는 공용 함수로 뺄 수 없다).
 const refreshDevServer = async ($: EngineInterface) => {
   const text = await describeDevServer($).catch(() => '확인할 수 없음')
-  await update($, devServer, () => text)
+  if ((await read($, devServer)) !== text) await update($, devServer, () => text)
   const branch = await describeBranch($).catch(() => '')
-  await update($, gitBranch, () => branch)
+  if ((await read($, gitBranch)) !== branch) await update($, gitBranch, () => branch)
 }
 
 // mod 실행 환경의 Date 시간대를 보장할 수 없으므로 시스템 시간대를 직접 읽는다.
@@ -123,7 +126,7 @@ const refreshUtcOffset = async ($: EngineInterface) => {
   const date = await $.process.run(['date', '+%z']).catch(() => null)
   const match = /^([+-])(\d{2})(\d{2})$/.exec(date?.stdout.trim() ?? '')
   const offset = match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : null
-  await update($, utcOffsetMinutes, () => offset)
+  if ((await read($, utcOffsetMinutes)) !== offset) await update($, utcOffsetMinutes, () => offset)
 }
 
 const formatResetDate = (resetsAt: string | undefined, offset: number | null) => {
@@ -141,9 +144,7 @@ const refreshAgents = async ($: EngineInterface) => {
   if (list === null) return
 
   const rows: AgentRow[] = list.map(({ id, type, description, status }) => ({ id, type, description, status }))
-  // 2초마다 읽으므로 내용이 바뀌었을 때만 저장해 불필요한 다시 그리기를 막는다.
-  const current = await read($, agents)
-  if (JSON.stringify(current) !== JSON.stringify(rows)) await update($, agents, () => rows)
+  if (JSON.stringify(await read($, agents)) !== JSON.stringify(rows)) await update($, agents, () => rows)
 }
 
 type WebRepo = { origin: string; path: string; host: string }
@@ -194,12 +195,22 @@ const remoteUrlOf = async ($: EngineInterface, path: string, branch: string) => 
   return url.exitCode === 0 ? url.stdout.trim() : undefined
 }
 
-// 이번 세션 동안 각 워크트리에 사용자 이름으로 남긴 커밋만 모은다.
+// 새 커밋에 쓰일 작성자의 이메일(git var GIT_AUTHOR_IDENT의 <…>). 이름은 다른 사람과 겹칠 수 있어 쓰지 않는다.
+const authorEmail = async ($: EngineInterface) => {
+  const ident = await $.process.run(['git', 'var', 'GIT_AUTHOR_IDENT'])
+
+  return ident.exitCode === 0 ? (/<([^<>]*)>/.exec(ident.stdout)?.[1]?.trim() ?? '') : ''
+}
+
+// 이번 세션 동안 각 워크트리에 내 이메일로 남긴 커밋만 모은다.
 const collectCommitGroups = async ($: EngineInterface) => {
   const list = await $.process.run(['git', 'worktree', 'list', '--porcelain'])
   if (list.exitCode !== 0) return []
 
-  const author = (await $.process.run(['git', 'config', 'user.name'])).stdout.trim()
+  // 작성자를 알 수 없으면 git이 커밋을 만들지 못하므로 내 커밋도 없다.
+  const email = await authorEmail($)
+  if (!email) return []
+
   const { startedAt } = await $.session.usage()
   const since = `--since=@${Math.floor(startedAt / 1000)}`
   const groups: CommitGroup[] = []
@@ -215,7 +226,10 @@ const collectCommitGroups = async ($: EngineInterface) => {
       path,
       'log',
       since,
-      `--author=${author}`,
+      // --author는 정규식 부분 일치라 <이메일>을 고정 문자열로 찾아야 이메일이 정확히 같은 커밋만 남는다.
+      `--author=<${email}>`,
+      '--fixed-strings',
+      '--regexp-ignore-case',
       '--format=%h%x09%H%x09%s',
       '-n',
       String(MAX_COMMITS_PER_BRANCH),
@@ -236,26 +250,24 @@ const collectCommitGroups = async ($: EngineInterface) => {
   return groups
 }
 
-const refreshCommits = async ($: EngineInterface) => {
-  const groups = await collectCommitGroups($).catch(() => null)
-  if (groups !== null) await update($, commitGroups, () => groups)
-}
-
-// 커밋 목록 한 번에 git을 워크트리 수 + 2번 이상 띄운다. 갱신 중에 들어온 요청은 끝난 뒤 한 번으로 합친다.
+// 커밋 목록 한 번에 git을 워크트리 수 + 2번 이상 띄운다. 갱신은 한 번에 하나만 돌고, 도는 동안 들어온 요청은 끝난 뒤 한 번으로 합친다.
 let commitRefresh: Promise<void> | undefined
-let isCommitRefreshDue = false
+let isCommitRefreshQueued = false
 
-const requestCommits = ($: EngineInterface): Promise<void> => {
-  if (commitRefresh) {
-    isCommitRefreshDue = true
+const refreshCommits = ($: EngineInterface): Promise<void> => {
+  if (commitRefresh !== undefined) {
+    isCommitRefreshQueued = true
     return commitRefresh
   }
 
   commitRefresh = (async () => {
     do {
-      isCommitRefreshDue = false
-      await refreshCommits($)
-    } while (isCommitRefreshDue)
+      isCommitRefreshQueued = false
+      const groups = await collectCommitGroups($).catch(() => null)
+      if (groups !== null && JSON.stringify(await read($, commitGroups)) !== JSON.stringify(groups)) {
+        await update($, commitGroups, () => groups)
+      }
+    } while (isCommitRefreshQueued)
   })().finally(() => {
     commitRefresh = undefined
   })
@@ -275,18 +287,20 @@ const isWide = (char: string) => (char.codePointAt(0) ?? 0) >= 0x1100
 
 const columnsOf = (text: string) => [...text].reduce((sum, char) => sum + (isWide(char) ? 2 : 1), 0)
 
-// 한글은 두 칸을 차지하므로 글자 수가 아니라 칸 수로 자른다.
+// 한글은 두 칸을 차지하므로 글자 수가 아니라 칸 수로 자른다. 넘칠 때만 끝에 …(한 칸)를 붙인다.
 const clip = (text: string, columns: number) => {
   const line = text.replace(/\s+/g, ' ').trim()
+  if (columnsOf(line) <= columns) return line
+
   let used = 0
   let result = ''
   for (const char of line) {
     used += isWide(char) ? 2 : 1
-    if (used > columns - 1) return `${result}…`
+    if (used > columns - 1) break
     result += char
   }
 
-  return result
+  return `${result}…`
 }
 
 const formatTokens = (tokens: number) => {
@@ -304,27 +318,19 @@ const barCells = (percent: number, cells: number) => {
   return { filled: BAR_CELL.repeat(filled), empty: BAR_CELL.repeat(cells - filled) }
 }
 
-// claude-opus-5-5[1m] → Opus 5.5
-const formatModel = (model: string) => {
-  const match = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model)
-  if (!match) return model
-
-  const [, family = '', major, minor] = match
-
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}.${minor}`
-}
-
 // 첫 모델 요청 전에는 turn.step이 없으므로, 엔진이 셸에 넘기는 현재 effort를 먼저 읽고 없으면 설정값을 쓴다.
 const refreshEffort = async ($: EngineInterface) => {
   const fromEnv = await $.env.get('CLAUDE_EFFORT').catch(() => undefined)
   const fromSettings = fromEnv ? undefined : await $.settings.read({ key: 'effortLevel' }).catch(() => undefined)
   const effort = fromEnv || (typeof fromSettings === 'string' ? fromSettings : '')
-  if (effort) await update($, effortLevel, () => effort)
+  if (effort && (await read($, effortLevel)) !== effort) await update($, effortLevel, () => effort)
 }
 
+// claude-opus-5-5[1m] → Opus 5.5. 모르는 형식이면 id를 그대로 쓴다.
 const refreshModel = async ($: EngineInterface) => {
   const model = await $.session.model().catch(() => '')
-  await update($, modelName, () => formatModel(model))
+  const name = modelLabel(model) ?? model
+  if ((await read($, modelName)) !== name) await update($, modelName, () => name)
 }
 
 // 25%, 50%, 75%, 90%에 도달할 때마다 파랑 → 초록 → 노랑 → 주황 → 빨강으로 바뀐다.
@@ -346,13 +352,23 @@ const EFFORT_COLORS: Record<string, string> = {
   max: '#ef4444',
 }
 
+// lsof, ps, date, git을 띄우는 갱신과 subagent 목록을 기다리지 않고 함께 돌린다. 실패한 것은 다음 주기에 다시 읽는다.
+const refreshInBackground = ($: EngineInterface) =>
+  Promise.allSettled([refreshDevServer($), refreshUtcOffset($), refreshCommits($), refreshAgents($)])
+
+// 마지막으로 기록한 메인 루프의 effort. 모델 요청마다 불리므로 값이 같으면 상태를 읽지도 쓰지도 않는다.
+let recordedEffort: string | undefined
+
 // effort를 직접 읽는 API가 없어 메인 루프의 모델 요청에서 읽는다. 세션의 설정값이 요청마다 실린다.
 // turn.step은 플러그인마다 한 번만 걸 수 있어 hooks/register.ts에서 부른다.
 export async function recordEffort($: EngineInterface, e: { agentId?: string; effort?: unknown }) {
-  if (e.agentId === undefined && e.effort !== undefined) {
-    const effort = String(e.effort)
-    await update($, effortLevel, () => effort)
-  }
+  if (e.agentId !== undefined || e.effort === undefined) return
+
+  const effort = String(e.effort)
+  if (effort === recordedEffort) return
+
+  await update($, effortLevel, () => effort)
+  recordedEffort = effort
 }
 
 // 패널은 Claude Code의 전체 화면 렌더러에서만 채팅 오른쪽에 붙는다. 맥은 대개 기본으로 켜져 있지만 Windows는 꺼진 채 시작하는 경우가 많다.
@@ -390,24 +406,28 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({ name: 'usage-panel', description: '사용량 패널을 채팅 옆에 엽니다' })
+    // 엔진은 첫 프롬프트 전에 첫 session.start를 기다리므로, 프로세스를 띄우지 않는 값만 읽고 패널을 연다.
+    // effort는 첫 모델 요청이 기록한 값을 덮어쓰지 않도록 여기서 끝까지 읽는다.
     await save($, await $.session.usage())
-    await refreshDevServer($)
-    await refreshUtcOffset($)
-    await requestCommits($)
-    await refreshAgents($)
     await refreshModel($)
     await refreshEffort($)
-    void $.ui.open({ id: PANE, title: TITLE })
+    $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+    void refreshInBackground($)
 
     // 초기화까지 남은 시간은 응답이 없어도 줄어들므로 주기적으로 다시 읽는다.
     // 커밋은 주기에서 뺀다: Windows에서 프로세스 생성이 멈추면 세션 전체가 멈추므로 git 실행을 최소로 줄인다.
+    // 세션이 끝나면 상태 쓰기가 거부될 수 있으므로 실패는 버리고 다음 주기에 다시 읽는다.
     if (!isTicking) {
       isTicking = true
-      $.clock.every(AGENT_REFRESH_MS, () => void refreshAgents($))
+      $.clock.every(AGENT_REFRESH_MS, () => {
+        refreshAgents($).catch(() => undefined)
+      })
       $.clock.every(REFRESH_MS, () => {
-        void $.session.usage().then(usage => save($, usage))
-        void refreshDevServer($)
-        void refreshModel($)
+        void Promise.allSettled([
+          $.session.usage().then(usage => save($, usage)),
+          refreshDevServer($),
+          refreshModel($),
+        ])
       })
     }
 
@@ -416,11 +436,8 @@ export const register: Register = on => {
 
   on('command.run', { command: 'usage-panel' }, async ($, e) => {
     await save($, await $.session.usage())
-    await refreshDevServer($)
-    await refreshUtcOffset($)
-    await requestCommits($)
-    await refreshAgents($)
     await refreshModel($)
+    void refreshInBackground($)
     const opened = await $.ui.open({ id: PANE, title: TITLE })
     const text = opened.isPlaced ? '사용량 패널을 열었습니다.' : `사용량 패널이 대기 중입니다: ${opened.reason}`
     const needsHint = e.presentation.isFullscreen === false && !(await prefersClassicScreen($))
@@ -433,7 +450,7 @@ export const register: Register = on => {
     on('tool.call', { tool }, async ($, e, next) => {
       const ran = await next(e)
       // 세션이 먼저 끝나면 갱신이 거부될 수 있다. 다음 git 명령에서 다시 읽으므로 무시한다.
-      if (GIT_COMMAND.test(e.command)) requestCommits($).catch(() => undefined)
+      if (GIT_COMMAND.test(e.command)) refreshCommits($).catch(() => undefined)
 
       return ran
     })
@@ -506,10 +523,11 @@ export const register: Register = on => {
     if (data === null) return <Text dimColor>사용량을 읽는 중입니다.</Text>
 
     const contextPercent = data.contextPercent
+    // 'a / b'는 b를 전체로 읽기 쉬우므로 남은 양에는 '남음'을 붙인다.
     const contextDetail =
       data.contextTokens === undefined
         ? '다음 응답 후 표시'
-        : `${formatTokens(data.contextTokens)} / ${formatTokens(Math.max(0, data.contextWindow - data.contextTokens))}`
+        : `${formatTokens(data.contextTokens)} · ${formatTokens(Math.max(0, data.contextWindow - data.contextTokens))} 남음`
     const resetDetail = (resetsAt: string | undefined) =>
       resetsAt === undefined ? '' : `↻ ${formatResetDate(resetsAt, offset) ?? '-'}`
     // 이름 3칸, 비율 6칸, 사이 간격 3칸과 가장 긴 오른쪽 글자를 뺀 나머지를 모두 막대로 쓴다. 줄마다 같은 길이라 막대 끝이 맞는다.

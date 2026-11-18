@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import { commitUrl } from '../register'
 
 const NOW = Date.parse('2026-11-02T00:00:00Z')
@@ -15,6 +16,12 @@ const PANE = {
     view: {},
   },
 } as const
+
+// git var GIT_AUTHOR_IDENT의 출력
+const IDENT = '이해창 <hc@example.com> 1794967186 +0900\n'
+
+// session.start는 프로세스를 띄우는 갱신(개발 서버, 브랜치, 시간대, 커밋, subagent)을 기다리지 않는다.
+// 그래서 session.start를 부르는 테스트는 mock.clock으로 타이머를 붙잡아 두고, settle()로 그 갱신을 끝까지 돌린 뒤 확인한다.
 
 test('측정값을 받으면 컨텍스트, 5시간, 주간 사용량과 남은 시간을 표시한다', async ($, on) => {
   on('clock.now', () => ({ value: NOW }))
@@ -33,7 +40,7 @@ test('측정값을 받으면 컨텍스트, 5시간, 주간 사용량과 남은 �
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   expect(await ui.find({ type: 'Text', text: '34%' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '68.2K / 131.8K' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '68.2K · 131.8K 남음' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '5h' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '23.5%' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '↻ 2026-11-02, 02:14 UTC' })).toBeDefined()
@@ -73,7 +80,7 @@ const CASES: [ps: string, lsof: string, expected: string][] = [
 ]
 
 test('개발 서버가 없으면 서버 줄을 비우고 브랜치만 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -81,6 +88,7 @@ test('개발 서버가 없으면 서버 줄을 비우고 브랜치만 표시한�
   on('process.run', running('', ''))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /5173/ })).toBeUndefined()
@@ -90,7 +98,7 @@ test('개발 서버가 없으면 서버 줄을 비우고 브랜치만 표시한�
 
 for (const [ps, lsof, expected] of CASES) {
   test(`개발 서버 상태를 패널에 표시한다: ${expected}`, async ($, on) => {
-    on('clock.now', () => ({ value: NOW }))
+    const clock = mock.clock(on, { now: NOW })
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     on('command.register', () => ({ value: { command: 'usage-panel' } }))
     on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -98,6 +106,7 @@ for (const [ps, lsof, expected] of CASES) {
     on('process.run', running(ps, lsof))
 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await clock.settle()
 
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     expect(await ui.find({ type: 'Text', text: expected })).toBeDefined()
@@ -107,7 +116,7 @@ for (const [ps, lsof, expected] of CASES) {
 }
 
 test('초기화 시각을 시스템 시간대로 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({
@@ -129,6 +138,7 @@ test('초기화 시각을 시스템 시간대로 표시한다', async ($, on) =>
   }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /2026-12-09, 23:22$/ })).toBeDefined()
@@ -172,7 +182,7 @@ const BRANCHES: [name: string, branch: readonly [exitCode: number, stdout: strin
 
 for (const [name, [exitCode, stdout], expected] of BRANCHES) {
   test(name, async ($, on) => {
-    on('clock.now', () => ({ value: NOW }))
+    const clock = mock.clock(on, { now: NOW })
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     on('command.register', () => ({ value: { command: 'usage-panel' } }))
     on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -192,6 +202,7 @@ for (const [name, [exitCode, stdout], expected] of BRANCHES) {
     })
 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await clock.settle()
 
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     const row = await ui.find({ type: 'Text', text: /^현재 브랜치:/ })
@@ -257,7 +268,7 @@ test('/clear 하면 질문 로그를 비운다', async ($, on) => {
 })
 
 test('세션의 커밋을 브랜치별로 표시하고, 커밋이 없는 워크트리는 숨긴다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -266,8 +277,8 @@ test('세션의 커밋을 브랜치별로 표시하고, 커밋이 없는 워크�
     const argv = e.argv.join(' ')
     const stdout = argv.includes('worktree list')
       ? 'worktree /a\nHEAD 1\nbranch refs/heads/develop\n\nworktree /b\nHEAD 2\nbranch refs/heads/feature/x\n\nworktree /c\nHEAD 3\ndetached\n\n'
-      : argv.includes('config user.name')
-        ? '이해창\n'
+      : argv.includes('var GIT_AUTHOR_IDENT')
+        ? IDENT
         : argv.includes('-C /b log')
           ? 'abc1234\tabc1234def5678\tfeat: 새 기능\n'
           : argv.includes('-C /b remote get-url origin')
@@ -280,6 +291,7 @@ test('세션의 커밋을 브랜치별로 표시하고, 커밋이 없는 워크�
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'feature/x' })).toBeDefined()
@@ -289,7 +301,7 @@ test('세션의 커밋을 브랜치별로 표시하고, 커밋이 없는 워크�
 })
 
 test('원격이 없는 저장소의 커밋은 해시를 링크 없이 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -298,14 +310,17 @@ test('원격이 없는 저장소의 커밋은 해시를 링크 없이 표시한�
     const argv = e.argv.join(' ')
     const stdout = argv.includes('worktree list')
       ? 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n'
-      : argv.includes('-C /b log')
-        ? 'abc1234\tabc1234def5678\tfix: 고침\n'
-        : ''
+      : argv.includes('var GIT_AUTHOR_IDENT')
+        ? IDENT
+        : argv.includes('-C /b log')
+          ? 'abc1234\tabc1234def5678\tfix: 고침\n'
+          : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'abc1234 fix: 고침' })).toBeDefined()
@@ -314,7 +329,7 @@ test('원격이 없는 저장소의 커밋은 해시를 링크 없이 표시한�
 })
 
 test('브랜치가 따라가는 원격의 웹 커밋 페이지로 해시를 링크한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -323,22 +338,25 @@ test('브랜치가 따라가는 원격의 웹 커밋 페이지로 해시를 링�
     const argv = e.argv.join(' ')
     const stdout = argv.includes('worktree list')
       ? 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n'
-      : argv.includes('-C /b log')
-        ? 'abc1234\tabc1234def5678\tfix: 고침\n'
-        : argv.includes('config branch.main.remote')
-          ? 'upstream\n'
-          : argv.includes('remote get-url upstream')
-            ? 'https://gitlab.com/group/sub/repo.git\n'
-            : argv.includes('remote get-url origin')
-              ? 'git@github.com:hc/fork.git\n'
-              : argv.endsWith('-C /b remote')
-                ? 'origin\nupstream\n'
-                : ''
+      : argv.includes('var GIT_AUTHOR_IDENT')
+        ? IDENT
+        : argv.includes('-C /b log')
+          ? 'abc1234\tabc1234def5678\tfix: 고침\n'
+          : argv.includes('config branch.main.remote')
+            ? 'upstream\n'
+            : argv.includes('remote get-url upstream')
+              ? 'https://gitlab.com/group/sub/repo.git\n'
+              : argv.includes('remote get-url origin')
+                ? 'git@github.com:hc/fork.git\n'
+                : argv.endsWith('-C /b remote')
+                  ? 'origin\nupstream\n'
+                  : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const link = await ui.find({ type: 'Link', text: 'abc1234' })
@@ -367,7 +385,7 @@ test('원격 주소 형식마다 웹 커밋 주소를 만든다', () => {
 })
 
 test('실행 중인 subagent를 먼저 표시하고 끝난 항목은 뒤에 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -375,15 +393,20 @@ test('실행 중인 subagent를 먼저 표시하고 끝난 항목은 뒤에 표�
   on('process.run', () => ({
     value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
-  on('agent.list', () => ({
-    value: [
-      { id: 'a1', type: 'Explore', description: '코드 탐색', status: 'completed' },
-      { id: 'a2', type: 'general-purpose', description: '테스트 작성', status: 'running' },
-      { id: 'a3', type: 'Plan', description: '설계 검토', status: 'failed' },
-    ],
-  }))
+  on(
+    'agent.list',
+    () =>
+      ({
+        value: [
+          { id: 'a1', type: 'Explore', description: '코드 탐색', status: 'completed' },
+          { id: 'a2', type: 'general-purpose', description: '테스트 작성', status: 'running' },
+          { id: 'a3', type: 'Plan', description: '설계 검토', status: 'failed' },
+        ],
+      }) as never,
+  )
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 60 }, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'Subagent (실행 중 1)' })).toBeDefined()
@@ -394,7 +417,7 @@ test('실행 중인 subagent를 먼저 표시하고 끝난 항목은 뒤에 표�
 })
 
 test('모델 이름과 비용을 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({
@@ -407,6 +430,7 @@ test('모델 이름과 비용을 표시한다', async ($, on) => {
   }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: 'Opus 5.5' })).toBeDefined()
@@ -482,7 +506,7 @@ test('질문이 10개 이하면 페이지 버튼을 표시하지 않는다', asy
 })
 
 test('메인 루프의 effort를 모델 옆에 표시하고 subagent의 값은 무시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1_000_000 }, rateLimits: [] } }))
@@ -491,7 +515,6 @@ test('메인 루프의 effort를 모델 옆에 표시하고 subagent의 값은 �
   on('process.run', () => ({
     value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
-  on('clock.every', () => ({ value: undefined }) as never)
   on('turn.step', async function* (_, e) {
     yield { kind: 'text', index: 0, text: 'x' } as never
 
@@ -499,6 +522,7 @@ test('메인 루프의 effort를 모델 옆에 표시하고 subagent의 값은 �
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const step = { turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 }
   for await (const _ of $.turn.step({ ...step, effort: 'xhigh' })) void _
@@ -511,7 +535,7 @@ test('메인 루프의 effort를 모델 옆에 표시하고 subagent의 값은 �
 })
 
 test('첫 응답 전에도 현재 effort를 모델 옆에 표시한다', async ($, on) => {
-  on('clock.now', () => ({ value: NOW }))
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 1_000_000 }, rateLimits: [] } }))
@@ -520,10 +544,10 @@ test('첫 응답 전에도 현재 effort를 모델 옆에 표시한다', async (
   on('process.run', () => ({
     value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
-  on('clock.every', () => ({ value: undefined }) as never)
   on('env.get', () => ({ value: 'medium' }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: 'medium' }))?.props.color).toBe('#22c55e')
@@ -534,8 +558,7 @@ const AGENT_LIST = [{ id: 'a2', type: 'Explore', description: '탐색', status: 
 
 test('subagent를 누르면 해당 화면을 열고, 그 화면에서는 메인 복귀 버튼을 표시한다', async ($, on) => {
   const views: unknown[] = []
-  on('clock.now', () => ({ value: NOW }))
-  on('clock.every', () => ({ value: undefined }) as never)
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'usage-panel' } }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
@@ -551,8 +574,10 @@ test('subagent를 누르면 해당 화면을 열고, 그 화면에서는 메인 
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
 
   const main = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await main.find({ key: 'a2' })).toBeDefined()
   expect(await main.find({ key: 'agent-main' })).toBeUndefined()
   await main.press({ key: 'a2' })
   expect(JSON.stringify(views[0])).toContain('a2')
@@ -563,15 +588,17 @@ test('subagent를 누르면 해당 화면을 열고, 그 화면에서는 메인 
     props: { ...PANE.props, view: { agentId: 'a2' } },
     surface: 'terminal',
   })
+  expect(await viewed.find({ key: 'agent-main' })).toBeDefined()
   await viewed.press({ key: 'agent-main' })
   expect(JSON.stringify(views[1])).not.toContain('a2')
   await viewed.unmount()
 })
 
+// 막대는 패널 폭에서 이름·비율·간격 12칸과 가장 긴 오른쪽 글자('50.0K · 150.0K 남음', 19칸)를 뺀 만큼이다.
 const BAR_WIDTHS: [bodyColumns: number, cells: number][] = [
   [30, 4],
-  [60, 28],
-  [100, 68],
+  [60, 23],
+  [100, 63],
 ]
 
 for (const [bodyColumns, cells] of BAR_WIDTHS) {
@@ -598,6 +625,7 @@ for (const [bodyColumns, cells] of BAR_WIDTHS) {
 type Env = Parameters<Parameters<typeof test>[1]>
 
 // 세션을 시작하고, 그 뒤에 실행된 git 명령만 모은다.
+// session.start는 갱신을 기다리지 않으므로 settle()로 시작 갱신을 끝낸 뒤부터 모은다.
 const startRecording = async ($: Env[0], on: Env[1]) => {
   const clock = mock.clock(on, { now: NOW })
   const ran: string[] = []
@@ -614,9 +642,25 @@ const startRecording = async ($: Env[0], on: Env[1]) => {
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
   ran.length = 0
 
   return { clock, ran, worktreeLists: () => ran.filter(argv => argv.includes('worktree list')).length }
+}
+
+// session.start에 필요한 응답을 걸고, 프로세스 실행은 run이 명령줄(공백으로 이은 argv)을 보고 답한다.
+// 돌려주는 시계의 settle()이 session.start가 기다리지 않고 시작한 갱신을 끝까지 돌린다.
+const answerStart = (on: Parameters<TestBody>[1], run: (argv: string) => { exitCode: number; stdout: string }) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'usage-panel' } }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('process.run', (_, e) => ({
+    value: { ...run(e.argv.join(' ')), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+
+  return clock
 }
 
 test('주기 갱신에서는 브랜치만 읽고 커밋 목록은 다시 읽지 않는다', async ($, on) => {
@@ -735,3 +779,97 @@ for (const isFullscreen of [false, true]) {
     expect(ran.text?.includes('/tui fullscreen')).toBe(!isFullscreen)
   })
 }
+
+test('커밋 로그는 작성자 이메일이 정확히 같은 커밋만 찾는다', async ($, on) => {
+  const logs: string[] = []
+  const clock = answerStart(on, argv => {
+    if (argv.includes(' log ')) logs.push(argv)
+
+    return argv.includes('worktree list')
+      ? { exitCode: 0, stdout: 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n' }
+      : { exitCode: 0, stdout: argv.includes('var GIT_AUTHOR_IDENT') ? IDENT : '' }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  expect(logs).toHaveLength(1)
+  expect(logs[0]).toContain(' --author=<hc@example.com> --fixed-strings --regexp-ignore-case ')
+})
+
+test('작성자를 알 수 없으면 커밋 로그를 읽지 않는다', async ($, on) => {
+  const commands: string[] = []
+  const clock = answerStart(on, argv => {
+    commands.push(argv)
+
+    return argv.includes('worktree list')
+      ? { exitCode: 0, stdout: 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n' }
+      : { exitCode: argv.includes('var GIT_AUTHOR_IDENT') ? 128 : 0, stdout: '' }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  expect(commands.some(one => one.includes('var GIT_AUTHOR_IDENT'))).toBe(true)
+  expect(commands.some(one => one.includes(' log '))).toBe(false)
+})
+
+test('git을 부른 Bash 명령 뒤에만 커밋 로그를 다시 읽는다', async ($, on) => {
+  const lists: string[] = []
+  const clock = mock.clock(on, { now: NOW })
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
+  on('process.run', (_, e) => {
+    if (e.argv.includes('worktree')) lists.push(e.argv.join(' '))
+
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.tool.call({ tool: 'Bash', command: 'ls -la' })
+  await clock.settle()
+  expect(lists).toEqual([])
+
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  await clock.settle()
+  expect(lists).toEqual(['git worktree list --porcelain'])
+})
+
+test('칸에 딱 맞는 질문은 자르지 않고, 넘치는 질문만 …으로 자른다', async ($, on) => {
+  on('clock.now', () => ({ value: NOW }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.append', (_, e, next) => next(e))
+  await $.session.measure({ context: { window: 200_000 }, rateLimits: [], changed: ['context'] })
+
+  // 패널 폭이 30칸이면 질문 글은 번호('1.')와 빈칸 뒤 21칸에 들어간다.
+  await $.session.append(asked('q1', 'abcdefghijklmnopqrstu') as never)
+  await $.session.append(asked('q2', 'abcdefghijklmnopqrstuv') as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: 'abcdefghijklmnopqrstu' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'abcdefghijklmnopqrst…' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('메인 루프의 effort가 바뀌면 다시 표시한다', async ($, on) => {
+  const clock = answerStart(on, () => ({ exitCode: 1, stdout: '' }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('turn.step', async function* (_, e) {
+    yield { kind: 'text', index: 0, text: 'x' } as never
+
+    return { turnId: e.turnId, index: e.index, answer: 'x', toolUses: [] } as never
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  const step = { turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 }
+  for (const effort of ['medium', 'medium', 'low'] as const) {
+    for await (const _ of $.turn.step({ ...step, effort })) void _
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: 'low' }))?.props.color).toBe('#3b82f6')
+  expect(await ui.find({ type: 'Text', text: 'medium' })).toBeUndefined()
+  await ui.unmount()
+})
+
