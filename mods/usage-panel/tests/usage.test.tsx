@@ -826,6 +826,7 @@ test('git을 부른 Bash 명령 뒤에만 커밋 로그를 다시 읽는다', as
   on('tool.call', () => ({ result: {} }))
 
   await $.tool.call({ tool: 'Bash', command: 'ls -la' })
+  await $.tool.call({ tool: 'Bash', command: 'grep -rn "git log" docs' })
   await clock.settle()
   expect(lists).toEqual([])
 

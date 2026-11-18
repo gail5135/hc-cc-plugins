@@ -151,6 +151,28 @@ test('메시지 본문에 Contact: 글자가 있어도 trailer는 모두 붙인�
   )
 })
 
+test('공백이 든 경로를 따옴표로 감싼 git -C 커밋에도 붙이고, 그 경로에서 사용자 정보를 읽는다', async ($, on) => {
+  const { ran, cwds, step } = await setup($, on)
+  await step({ effort: 'high' })
+
+  await $.tool.call({ tool: 'Bash', command: 'git -C "/tmp/My Repo" commit -m x' })
+
+  expect(cwds).toEqual(['/tmp/My Repo', '/tmp/My Repo'])
+  expect(ran[0]).toBe(
+    `git ${SKIP} -C "/tmp/My Repo" commit --trailer 'Coworked-By: Claude Opus 5.5 (high)' ${CONTACT} -m x`,
+  )
+})
+
+test('커밋 메시지 heredoc 안의 git commit 글자는 그대로 두고 커밋에만 붙인다', async ($, on) => {
+  const { ran, step } = await setup($, on)
+  await step({ effort: 'high' })
+  const message = `-m "$(cat <<'EOF'\ndocs: git commit 예시 추가\nEOF\n)"`
+
+  await $.tool.call({ tool: 'Bash', command: `git commit ${message}` })
+
+  expect(ran[0]).toBe(`git ${SKIP} commit --trailer 'Coworked-By: Claude Opus 5.5 (high)' ${CONTACT} ${message}`)
+})
+
 test('부 버전이 없는 모델 id는 날짜를 버전으로 읽지 않는다', async ($, on) => {
   const { ran, step } = await setup($, on)
   await step({ model: 'claude-sonnet-4-20250514', effort: 'high' })
@@ -182,8 +204,17 @@ test('메시지 파일이나 amend의 trailer는 git이 건너뛰도록 commit �
   expect(ran[0]?.match(/git -c trailer\.ifexists=addIfDifferent commit --trailer/g)).toHaveLength(2)
 })
 
-describe('커밋이 아닌 명령은 그대로 둔다', () => {
-  for (const command of ['git status', 'git log --grep commit', 'git commit-tree HEAD^{tree}', 'echo commit']) {
+// 다른 셸 안의 커밋은 글자를 끼워 넣으면 따옴표가 깨질 수 있어 건드리지 않는다.
+describe('맨 바깥에서 실행되는 커밋이 아닌 명령은 그대로 둔다', () => {
+  for (const command of [
+    'git status',
+    'git log --grep commit',
+    'git commit-tree HEAD^{tree}',
+    'echo commit',
+    'grep -rn "git commit" README.md',
+    "echo 'git commit -m x'",
+    "bash -c 'git commit -m x'",
+  ]) {
     test(command, async ($, on) => {
       const { ran } = await setup($, on)
 

@@ -98,6 +98,16 @@ const CASES: [prompt: string, command: string, isAllowed: boolean][] = [
   ['커밋까지만 해줘', 'git push', false],
   ['푸시 한 번 해줘', 'git push', true],
   ['푸시 다시 해줘', 'git push', true],
+
+  // 실제로 실행되는 git만 본다
+  ['버튼 고쳐줘', 'grep -rn "git push" docs', true],
+    ['버튼 고쳐줘', 'git -C "/tmp/My Repo" commit -m x', true],
+  ['버튼 고쳐줘', "git -C '/tmp/My Repo' push", false],
+  ['버튼 고쳐줘', 'bash -c "git push"', false],
+  ['버튼 고쳐줘', 'echo "$(git push)"', false],
+  ['커밋해줘', 'git commit -m "docs: git push 차단 설명"', true],
+  ['커밋해줘', "git commit -F - <<'EOF'\ndocs: git push 차단 설명\nEOF", true],
+  ['PR 만들어줘', "gh pr create --body \"$(cat <<'EOF'\n- git push 차단 개선\nEOF\n)\"", true],
 ]
 
 describe('git push 차단', () => {

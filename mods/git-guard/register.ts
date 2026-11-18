@@ -1,10 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
+import { findGitCalls } from '../../shared/git-command'
 
 const lastPrompt = atom({ plugin: 'hc-cc-plugins', key: 'lastPrompt' } as const, '')
-
-// git 뒤의 전역 옵션(-C path, -c k=v 등)을 건너뛰어 하위 명령을 찾는다.
-const GIT_PUSH = /\bgit\b(?:\s+-\S+(?:\s+(?!push\b)[^\s-]\S*)?)*\s+push\b/
 
 // 영어 단어 앞에 다른 영문자가 붙은 경우(repush, recommit 등)는 제외한다.
 const PUSH_WORD = /푸시|푸쉬|(?<![a-z])push(?![a-z])/gi
@@ -113,7 +111,9 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (!GIT_PUSH.test(e.command) || isPushOrdered(await read($, lastPrompt))) return next(e)
+    // 실제로 실행되는 git push만 본다. grep "git push"나 커밋 메시지 속 글자는 명령이 아니다.
+    const isPush = findGitCalls(e.command).some(call => call.subcommand === 'push')
+    if (!isPush || isPushOrdered(await read($, lastPrompt))) return next(e)
 
     return {
       deny: 'git-guard: 가장 최근 사용자 메시지에 명시적인 푸시 지시가 없어서 git push를 차단했습니다. 사용자에게 "푸시해줘"처럼 직접 지시해 달라고 요청하세요.',

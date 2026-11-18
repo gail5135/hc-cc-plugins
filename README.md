@@ -20,6 +20,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 - 플러그인 하나에는 hooks 모듈을 하나만 둘 수 있습니다. 그래서 각 mod는 `register`를 내보내고, `hooks/register.ts`가 이를 차례로 부릅니다.
 - matcher 없는 같은 이벤트(`turn.step` 등)는 플러그인마다 한 번만 걸 수 있습니다. 여러 mod가 같은 이벤트를 써야 하면, 각 mod는 처리 함수를 `function` 선언으로 내보내고 `hooks/register.ts`에서 훅 하나로 묶습니다.
 - 상태 키는 모두 `plugin: 'hc-cc-plugins'` 아래에 둡니다. mod끼리 키 이름이 겹치지 않게 하고, 새 키는 `types/index.d.ts`에 선언합니다.
+- git 명령을 다루는 mod는 `shared/git-command.ts`의 `findGitCalls`로 실제로 실행되는 git 호출을 찾습니다. 명령 글자를 정규식으로 직접 훑으면 따옴표나 heredoc 안의 글자까지 명령으로 봅니다.
 - 엔진은 mod가 어떤 상태를 읽고 쓰는지 소스에서 찾아냅니다. 그래서 `read`, `update`에는 atom을 직접 넘겨야 하고, atom을 인자로 받는 공용 함수를 만들면 모듈이 로드되지 않습니다.
 
 ## Mods
@@ -78,6 +79,11 @@ Claude Code가 설정을 저장하고 전체 화면 모드로 다시 시작한 �
 - 알림, 예약 작업, 다른 에이전트의 메시지는 지시로 보지 않습니다.
   - 예약 작업이나 다른 세션의 메시지가 오면 직전에 입력한 지시도 지웁니다. 백그라운드 작업 완료 알림은 시킨 작업이 이어지는 것이라 지시를 그대로 둡니다.
 - `?` 없이 쓴 질문("푸시하면 어떻게 돼")은 통과합니다.
+- 명령에서 실제로 실행되는 `git push`만 봅니다.
+  - 따옴표, heredoc, 주석 안의 글자는 명령이 아닙니다. `grep "git push"`, 커밋 메시지, PR 본문에 그 글자가 있어도 막지 않습니다.
+  - `$(…)`, `` `…` ``, `bash -c '…'`, `eval`, 셸로 넘기는 heredoc, `git rebase -x`처럼 실제로 실행되는 글자는 안까지 봅니다.
+  - `-C "공백 든 경로"`처럼 따옴표로 감싼 옵션 값도 읽습니다.
+  - 하위 명령이 정확히 `push`일 때만 봅니다. `git stash push`는 아닙니다.
 
 ### commit-trailer
 
@@ -93,6 +99,7 @@ Contact: 홍길동 (gildong@example.com)
 - 연락처는 커밋할 저장소의 `git config user.name`, `user.email`입니다. `git -C <경로> commit`이면 그 경로에서 읽고, 둘 다 비어 있으면 `Contact` 줄을 생략합니다.
 - 명령에 같은 키의 `--trailer`를 이미 적었으면 그 줄은 붙이지 않습니다. 메시지 파일(`-F`)이나 amend로 이미 들어 있는 같은 줄은 git이 건너뜁니다.
 - 사용자가 터미널에서 직접 하는 커밋에는 붙지 않습니다.
+- 맨 바깥에서 실행되는 커밋에만 붙입니다. 따옴표나 heredoc 안의 `git commit` 글자는 그대로 둡니다. `bash -c '…'`처럼 다른 셸 안에서 하는 커밋은 글자를 끼워 넣으면 따옴표가 깨질 수 있어 건드리지 않습니다.
 - Claude Code가 기본으로 붙이는 `Co-Authored-By` 줄을 없애려면 `~/.claude/settings.json`에 다음 설정을 넣습니다.
 
   ```json

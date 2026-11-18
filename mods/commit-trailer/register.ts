@@ -1,9 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { findGitCalls } from '../../shared/git-command'
 import { modelLabel } from '../../shared/model'
-
-// git 뒤의 전역 옵션(-C path, -c k=v 등)을 건너뛰어 commit 하위 명령을 찾는다. commit-tree 같은 다른 명령은 제외한다.
-const GIT_COMMIT = /\bgit\b((?:\s+-\S+(?:\s+(?!commit\b)[^\s-]\S*)?)*)\s+commit(?![\w-])/g
-const GIT_DIR = /(?:^|\s)-C\s+(?:'([^']*)'|"([^"]*)"|(\S+))/
 
 const MAIN = 'main'
 // -F 파일이나 --amend처럼 명령에 보이지 않는 메시지에 이미 있는 trailer는 git이 건너뛰게 한다.
@@ -46,14 +43,14 @@ const contact = async ($: EngineInterface, cwd: string | undefined) => {
   return email ? `${name} (${email})`.trim() : name
 }
 
-// 명령에 --trailer로 이미 적은 키(소문자). 커밋 메시지 본문의 'Contact:' 같은 글자는 세지 않는다.
-const TRAILER_ARG = /--trailer(?:=|\s+)(?:'([^']*)'|"([^"]*)"|(\S+))/g
-
-const writtenKeys = (text: string) =>
+// 커밋 인자에 --trailer로 이미 적은 키(소문자). 커밋 메시지 본문의 'Contact:' 같은 글자는 세지 않는다.
+const writtenKeys = (args: readonly string[]) =>
   new Set(
-    [...text.matchAll(TRAILER_ARG)].map(match =>
-      (match[1] ?? match[2] ?? match[3] ?? '').split(/[:=]/)[0]?.trim().toLowerCase(),
-    ),
+    args.flatMap((arg, index) => {
+      const trailer = arg === '--trailer' ? args[index + 1] : arg.startsWith('--trailer=') ? arg.slice('--trailer='.length) : undefined
+
+      return trailer === undefined ? [] : [trailer.split(/[:=]/)[0]?.trim().toLowerCase() ?? '']
+    }),
   )
 
 type StepEvent = { agentId?: string; model: string; effort?: unknown }
@@ -65,34 +62,34 @@ export const rememberStep = (e: StepEvent) => {
 
 export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const commits = [...e.command.matchAll(GIT_COMMIT)]
+    // 따옴표나 다른 셸 안의 커밋(bash -c "git commit …")은 글자를 끼워 넣으면 따옴표가 깨질 수 있어 건드리지 않는다.
+    const commits = findGitCalls(e.command).flatMap(call =>
+      call.subcommand === 'commit' && call.edit !== undefined ? [{ ...call, edit: call.edit }] : [],
+    )
     if (commits.length === 0) return next(e)
 
     const by = await coworker($, e.agentId)
-    let command = e.command
+    const inserts: { at: number; text: string }[] = []
 
-    // 뒤에서부터 끼워 넣어야 앞쪽 위치가 밀리지 않는다.
-    for (const [index, match] of [...commits.entries()].reverse()) {
-      const dir = GIT_DIR.exec(match[1] ?? '')
-      const cwd = dir ? (dir[1] ?? dir[2] ?? dir[3]) : undefined
-      const end = (match.index ?? 0) + match[0].length
+    for (const commit of commits) {
       // 이 commit 명령에 --trailer로 이미 적은 키는 다시 붙이지 않는다. git은 바로 옆의 같은 trailer만 합치므로 두 번씩 남는다.
-      const written = writtenKeys(command.slice(end, commits[index + 1]?.index ?? command.length))
-      const who = await contact($, cwd)
+      const written = writtenKeys(commit.args)
+      const who = await contact($, commit.dir)
       const trailers = [`Coworked-By: ${by}`, ...(who ? [`Contact: ${who}`] : [])].filter(
         trailer => !written.has(trailer.slice(0, trailer.indexOf(':')).toLowerCase()),
       )
       if (trailers.length === 0) continue
 
-      const start = (match.index ?? 0) + 'git'.length
-      command = [
-        command.slice(0, start),
-        SKIP_EXISTING,
-        command.slice(start, end),
-        ` ${trailers.map(t => `--trailer ${quote(t)}`).join(' ')}`,
-        command.slice(end),
-      ].join('')
+      inserts.push(
+        { at: commit.edit.gitEnd, text: SKIP_EXISTING },
+        { at: commit.edit.subcommandEnd, text: ` ${trailers.map(trailer => `--trailer ${quote(trailer)}`).join(' ')}` },
+      )
     }
+
+    // 뒤에서부터 끼워 넣어야 앞쪽 위치가 밀리지 않는다.
+    const command = inserts
+      .sort((a, b) => b.at - a.at)
+      .reduce((text, insert) => `${text.slice(0, insert.at)}${insert.text}${text.slice(insert.at)}`, e.command)
 
     return next({ ...e, command })
   }).catch(($, e, next) => next(e))

@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
+import { findGitCalls } from '../../shared/git-command'
 import { modelLabel } from '../../shared/model'
 import type { AgentRow, AskedQuestion, CommitGroup, UsageSnapshot } from '../../types'
 
@@ -9,7 +10,6 @@ const TITLE = '사용량'
 const REFRESH_MS = 15_000
 const AGENT_REFRESH_MS = 2_000
 // 커밋과 워크트리는 git 명령으로만 바뀐다. `.git/` 같은 경로는 뒤에 공백이 없어 걸리지 않는다.
-const GIT_COMMAND = /\bgit\s/
 const SHELL_TOOLS = ['Bash', 'PowerShell'] as const
 // 카드마다 색을 하나씩 정해 테두리, 제목, 핵심 값에 같이 쓴다. 사용량 막대의 단계 색과 겹치지 않게 고른다.
 const SERVER_COLOR = '#2dd4bf'
@@ -450,7 +450,7 @@ export const register: Register = on => {
     on('tool.call', { tool }, async ($, e, next) => {
       const ran = await next(e)
       // 세션이 먼저 끝나면 갱신이 거부될 수 있다. 다음 git 명령에서 다시 읽으므로 무시한다.
-      if (GIT_COMMAND.test(e.command)) refreshCommits($).catch(() => undefined)
+      if (findGitCalls(e.command).length > 0) refreshCommits($).catch(() => undefined)
 
       return ran
     })
