@@ -168,6 +168,7 @@ claude plugin install hc-cc-plugins@hc-cc-plugins
 ## 개발
 
 ```sh
-claude plugin validate .   # 플러그인과 마켓플레이스 검증
-claude plugin test .       # 모든 mod 테스트 (mod를 모두 올린 상태로 실행)
+claude plugin validate .      # 플러그인과 마켓플레이스 검증
+claude plugin test .          # 모든 mod 테스트 (mod를 모두 올린 상태로 실행)
+npx -p typescript tsc -p .    # 타입 검사 (테스트 파일 포함)
 ```
