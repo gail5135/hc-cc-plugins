@@ -1,6 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
+import { findGitCalls } from '../../shared/git-command'
 import { modelLabel } from '../../shared/model'
 import type { AgentRow, AskedQuestion, UsageSnapshot } from '../../types'
 
@@ -111,6 +112,11 @@ const describeBranch = async ($: EngineInterface) => {
 const refreshDevServer = async ($: EngineInterface) => {
   const text = await describeDevServer($).catch(() => '확인할 수 없음')
   if ((await read($, devServer)) !== text) await update($, devServer, () => text)
+}
+
+// 브랜치는 주기적으로 읽지 않는다: Windows에서 프로세스 생성이 멈추면 세션 전체가 멈추므로 git 실행을 최소로 줄인다.
+// 세션 시작, /usage-panel, 사용자 입력, git을 실행한 Bash 호출 뒤에만 다시 읽는다.
+const refreshBranch = async ($: EngineInterface) => {
   const branch = await describeBranch($).catch(() => '')
   if ((await read($, gitBranch)) !== branch) await update($, gitBranch, () => branch)
 }
@@ -218,9 +224,12 @@ const EFFORT_COLORS: Record<string, string> = {
   max: '#ef4444',
 }
 
-// lsof, ps, date, git을 띄우는 갱신과 subagent 목록을 기다리지 않고 함께 돌린다. 실패한 것은 다음 주기에 다시 읽는다.
+// lsof, ps, date, git을 띄우는 갱신과 subagent 목록을 기다리지 않고 함께 돌린다. 실패한 것은 다음 주기나 다음 이벤트에 다시 읽는다.
 const refreshInBackground = ($: EngineInterface) =>
-  Promise.allSettled([refreshDevServer($), refreshUtcOffset($), refreshAgents($)])
+  Promise.allSettled([refreshDevServer($), refreshBranch($), refreshUtcOffset($), refreshAgents($)])
+
+// 브랜치나 HEAD를 바꿀 수 있는 명령인지 본다. git 호출은 무엇이든(commit, reset도 detached HEAD의 해시를 바꾼다), gh는 pr checkout만 본다.
+const mayMoveHead = (command: string) => findGitCalls(command).length > 0 || /\bgh\s+pr\s+checkout\b/.test(command)
 
 // 마지막으로 기록한 메인 루프의 effort. 모델 요청마다 불리므로 값이 같으면 상태를 읽지도 쓰지도 않는다.
 let recordedEffort: string | undefined
@@ -281,7 +290,7 @@ export const register: Register = on => {
     void refreshInBackground($)
 
     // 초기화까지 남은 시간은 응답이 없어도 줄어들므로 주기적으로 다시 읽는다.
-    // 커밋은 주기에서 뺀다: Windows에서 프로세스 생성이 멈추면 세션 전체가 멈추므로 git 실행을 최소로 줄인다.
+    // 커밋 로그와 브랜치는 주기에서 뺀다: Windows에서 프로세스 생성이 멈추면 세션 전체가 멈추므로 git 실행을 최소로 줄인다.
     // 세션이 끝나면 상태 쓰기가 거부될 수 있으므로 실패는 버리고 다음 주기에 다시 읽는다.
     if (!isTicking) {
       isTicking = true
@@ -330,9 +339,19 @@ export const register: Register = on => {
     if (!e.agentId && !e.message.isMeta && text && !text.startsWith('/') && USER_ORIGINS.has(e.origin.kind)) {
       await rememberQuestion($, { id: e.uuid, text })
     }
+    // 사용자가 다른 터미널에서 브랜치를 바꿨을 수 있으므로 입력할 때마다 한 번 읽는다. 기다리지 않는다.
+    if (!e.agentId && USER_ORIGINS.has(e.origin.kind)) refreshBranch($).catch(() => undefined)
 
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  // git을 실행한 Bash 호출이 끝나면 브랜치를 다시 읽는다. 명령 결과는 그대로 돌려주고, 읽기는 기다리지 않는다.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const result = await next(e)
+    if (mayMoveHead(e.command)) refreshBranch($).catch(() => undefined)
+
+    return result
+  })
 
   on('session.measure', async ($, e, next) => {
     await save($, e)

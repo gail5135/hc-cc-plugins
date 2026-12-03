@@ -518,21 +518,73 @@ const answerStart = (on: Parameters<TestBody>[1], run: (argv: string) => { exitC
   return clock
 }
 
-test('주기 갱신에서 git은 현재 브랜치를 읽을 때만 실행한다', async ($, on) => {
+test('주기 갱신에서는 git을 실행하지 않는다', async ($, on) => {
   const ran: string[] = []
   const clock = answerStart(on, argv => {
-    if (argv.startsWith('git ')) ran.push(argv)
+    ran.push(argv)
 
     return { exitCode: 0, stdout: argv === 'git branch --show-current' ? 'main\n' : '' }
   })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
+  expect(ran).toContain('git branch --show-current')
   ran.length = 0
   await clock.advance(60_000)
 
   expect(ran.length).toBeGreaterThan(0)
-  expect([...new Set(ran)]).toEqual(['git branch --show-current'])
+  expect(ran.filter(argv => argv.startsWith('git '))).toEqual([])
+})
+
+// 브랜치를 바꿀 수 있는 명령이면 다시 읽고, 글자만 든 명령이나 git이 아닌 명령이면 읽지 않는다.
+const BRANCH_COMMANDS: [command: string, rereads: boolean][] = [
+  ['git switch feature/next', true],
+  ['cd repo && git checkout -b fix', true],
+  ['git commit -m "x"', true],
+  ['gh pr checkout 12', true],
+  ['ls -al', false],
+  ['grep "git checkout" README.md', false],
+]
+
+for (const [command, rereads] of BRANCH_COMMANDS) {
+  test(`Bash 호출 뒤 브랜치를 ${rereads ? '다시 읽는다' : '읽지 않는다'}: ${command}`, async ($, on) => {
+    let branch = 'main'
+    const ran: string[] = []
+    const clock = answerStart(on, argv => {
+      ran.push(argv)
+
+      return { exitCode: 0, stdout: argv === 'git branch --show-current' ? `${branch}\n` : '' }
+    })
+    on('tool.call', () => ({ result: {} }))
+
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await clock.settle()
+    branch = 'feature/next'
+    ran.length = 0
+    await $.tool.call({ tool: 'Bash', command })
+    await clock.settle()
+
+    expect(ran.includes('git branch --show-current')).toBe(rereads)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await ui.find({ type: 'Text', text: `현재 브랜치: ${rereads ? 'feature/next' : 'main'}` })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('사용자가 입력하면 브랜치를 다시 읽는다', async ($, on) => {
+  let branch = 'main'
+  const clock = answerStart(on, argv => ({ exitCode: 0, stdout: argv === 'git branch --show-current' ? `${branch}\n` : '' }))
+  on('session.append', (_, e, next) => next(e))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  branch = 'feature/elsewhere'
+  await $.session.append(asked('m1', '다른 터미널에서 브랜치 바꿨어') as never)
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: '현재 브랜치: feature/elsewhere' })).toBeDefined()
+  await ui.unmount()
 })
 
 const MAIN_SCREEN = { columns: 148, rows: 40, isFullscreen: false }
