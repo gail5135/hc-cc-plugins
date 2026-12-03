@@ -1,21 +1,17 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
-import { findGitCalls } from '../../shared/git-command'
 import { modelLabel } from '../../shared/model'
-import type { AgentRow, AskedQuestion, CommitGroup, UsageSnapshot } from '../../types'
+import type { AgentRow, AskedQuestion, UsageSnapshot } from '../../types'
 
 const PANE = 'usage-panel'
 const TITLE = '사용량'
 const REFRESH_MS = 15_000
 const AGENT_REFRESH_MS = 2_000
-// 커밋과 워크트리는 git 명령으로만 바뀐다. `.git/` 같은 경로는 뒤에 공백이 없어 걸리지 않는다.
-const SHELL_TOOLS = ['Bash', 'PowerShell'] as const
 // 카드마다 색을 하나씩 정해 테두리, 제목, 핵심 값에 같이 쓴다. 사용량 막대의 단계 색과 겹치지 않게 고른다.
 const SERVER_COLOR = '#2dd4bf'
 const USAGE_COLOR = '#a78bfa'
 const AGENT_COLOR = '#fbbf24'
-const COMMIT_COLOR = '#f472b6'
 const QUESTION_COLOR = '#38bdf8'
 // 달러 지폐의 녹색. 사용량 막대의 초록(#22c55e)보다 탁해서 구분된다.
 const COST_COLOR = '#85bb65'
@@ -38,7 +34,6 @@ const questionPage = atom({ plugin: 'hc-cc-plugins', key: 'questionPage' } as co
 const effortLevel = atom({ plugin: 'hc-cc-plugins', key: 'effortLevel' } as const, '')
 const modelName = atom({ plugin: 'hc-cc-plugins', key: 'modelName' } as const, '')
 const agents = atom({ plugin: 'hc-cc-plugins', key: 'agents' } as const, [], { shape: 'agents-1' })
-const commitGroups = atom({ plugin: 'hc-cc-plugins', key: 'commitGroups' } as const, [], { shape: 'commits-1' })
 const questions = atom({ plugin: 'hc-cc-plugins', key: 'questions' } as const, [], { shape: 'questions-1' })
 
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
@@ -53,7 +48,6 @@ const AGENT_MARKS: Record<string, string> = {
   failed: '✗',
   killed: '✗',
 }
-const MAX_COMMITS_PER_BRANCH = 10
 const SHOWN_QUESTIONS = 10
 const STORED_QUESTION_CHARS = 200
 
@@ -147,134 +141,6 @@ const refreshAgents = async ($: EngineInterface) => {
   if (JSON.stringify(await read($, agents)) !== JSON.stringify(rows)) await update($, agents, () => rows)
 }
 
-type WebRepo = { origin: string; path: string; host: string }
-
-// 원격 주소(https, ssh://, git@host:path)를 웹 저장소 주소로 바꾼다. ssh 포트는 웹 포트와 다르므로 버린다.
-const parseRemote = (remote: string): WebRepo | undefined => {
-  const text = remote.trim()
-  const web = /^(https?):\/\/(?:[^@/]+@)?([^/]+)\/(.+?)(?:\.git)?\/*$/.exec(text)
-  const ssh = /^(?:ssh|git\+ssh):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+?)(?:\.git)?\/*$/.exec(text)
-  const scp = /^(?:[^@/:]+@)?([^/:]+):(?!\/)(.+?)(?:\.git)?\/*$/.exec(text)
-  const [scheme, host, path] = web ? [web[1], web[2], web[3]] : ssh ? ['https', ssh[1], ssh[2]] : scp ? ['https', scp[1], scp[2]] : []
-  if (!scheme || !host || !path) return undefined
-
-  // Azure DevOps의 ssh 주소(ssh.dev.azure.com:v3/org/project/repo)는 웹 주소와 모양이 다르다.
-  const azure = /^v3\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path)
-  if (azure && host === 'ssh.dev.azure.com') {
-    return { origin: 'https://dev.azure.com', path: `${azure[1]}/${azure[2]}/_git/${azure[3]}`, host: 'dev.azure.com' }
-  }
-  if (azure && host === 'vs-ssh.visualstudio.com') {
-    return { origin: `https://${azure[1]}.visualstudio.com`, path: `${azure[2]}/_git/${azure[3]}`, host: 'visualstudio.com' }
-  }
-
-  return { origin: `${scheme}://${host}`, path, host: host.toLowerCase() }
-}
-
-// 호스트로 서비스를 가린다. 모르는 호스트는 GitHub, Gitea, Forgejo 등이 쓰는 /commit/<sha>로 만든다.
-export const commitUrl = (remote: string, sha: string) => {
-  const repo = parseRemote(remote)
-  if (!repo) return undefined
-
-  const base = `${repo.origin}/${repo.path}`
-  if (/(^|\.)gitlab\b/.test(repo.host)) return `${base}/-/commit/${sha}`
-  if (repo.host === 'bitbucket.org') return `${base}/commits/${sha}`
-
-  return `${base}/commit/${sha}`
-}
-
-// 브랜치가 따라가는 원격을 먼저 쓰고, 없으면 origin, 그것도 없으면 첫 원격을 쓴다.
-const remoteUrlOf = async ($: EngineInterface, path: string, branch: string) => {
-  const git = (...args: string[]) => $.process.run(['git', '-C', path, ...args])
-  const tracked = (await git('config', `branch.${branch}.remote`)).stdout.trim()
-  const names = (await git('remote')).stdout.split('\n').map(name => name.trim()).filter(Boolean)
-  const name = [tracked, 'origin', names[0]].find(one => one && names.includes(one))
-  if (!name) return undefined
-
-  const url = await git('remote', 'get-url', name)
-
-  return url.exitCode === 0 ? url.stdout.trim() : undefined
-}
-
-// 새 커밋에 쓰일 작성자의 이메일(git var GIT_AUTHOR_IDENT의 <…>). 이름은 다른 사람과 겹칠 수 있어 쓰지 않는다.
-const authorEmail = async ($: EngineInterface) => {
-  const ident = await $.process.run(['git', 'var', 'GIT_AUTHOR_IDENT'])
-
-  return ident.exitCode === 0 ? (/<([^<>]*)>/.exec(ident.stdout)?.[1]?.trim() ?? '') : ''
-}
-
-// 이번 세션 동안 각 워크트리에 내 이메일로 남긴 커밋만 모은다.
-const collectCommitGroups = async ($: EngineInterface) => {
-  const list = await $.process.run(['git', 'worktree', 'list', '--porcelain'])
-  if (list.exitCode !== 0) return []
-
-  // 작성자를 알 수 없으면 git이 커밋을 만들지 못하므로 내 커밋도 없다.
-  const email = await authorEmail($)
-  if (!email) return []
-
-  const { startedAt } = await $.session.usage()
-  const since = `--since=@${Math.floor(startedAt / 1000)}`
-  const groups: CommitGroup[] = []
-
-  for (const block of list.stdout.split('\n\n')) {
-    const path = /^worktree (.+)$/m.exec(block)?.[1]
-    const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
-    if (!path || !branch) continue
-
-    const log = await $.process.run([
-      'git',
-      '-C',
-      path,
-      'log',
-      since,
-      // --author는 정규식 부분 일치라 <이메일>을 고정 문자열로 찾아야 이메일이 정확히 같은 커밋만 남는다.
-      `--author=<${email}>`,
-      '--fixed-strings',
-      '--regexp-ignore-case',
-      '--format=%h%x09%H%x09%s',
-      '-n',
-      String(MAX_COMMITS_PER_BRANCH),
-    ])
-    if (log.exitCode !== 0) continue
-
-    const lines = log.stdout.split('\n').filter(Boolean)
-    const remote = lines.length > 0 ? await remoteUrlOf($, path, branch).catch(() => undefined) : undefined
-    const commits = lines.map(line => {
-      const [hash = '', sha = '', ...subject] = line.split('\t')
-      const url = remote === undefined ? undefined : commitUrl(remote, sha)
-
-      return { hash, subject: subject.join('\t'), ...(url === undefined ? {} : { url }) }
-    })
-    if (commits.length > 0) groups.push({ branch, commits })
-  }
-
-  return groups
-}
-
-// 커밋 목록 한 번에 git을 워크트리 수 + 2번 이상 띄운다. 갱신은 한 번에 하나만 돌고, 도는 동안 들어온 요청은 끝난 뒤 한 번으로 합친다.
-let commitRefresh: Promise<void> | undefined
-let isCommitRefreshQueued = false
-
-const refreshCommits = ($: EngineInterface): Promise<void> => {
-  if (commitRefresh !== undefined) {
-    isCommitRefreshQueued = true
-    return commitRefresh
-  }
-
-  commitRefresh = (async () => {
-    do {
-      isCommitRefreshQueued = false
-      const groups = await collectCommitGroups($).catch(() => null)
-      if (groups !== null && JSON.stringify(await read($, commitGroups)) !== JSON.stringify(groups)) {
-        await update($, commitGroups, () => groups)
-      }
-    } while (isCommitRefreshQueued)
-  })().finally(() => {
-    commitRefresh = undefined
-  })
-
-  return commitRefresh
-}
-
 const rememberQuestion = async ($: EngineInterface, question: AskedQuestion) => {
   await update($, questions, list =>
     list.some(one => one.id === question.id)
@@ -354,7 +220,7 @@ const EFFORT_COLORS: Record<string, string> = {
 
 // lsof, ps, date, git을 띄우는 갱신과 subagent 목록을 기다리지 않고 함께 돌린다. 실패한 것은 다음 주기에 다시 읽는다.
 const refreshInBackground = ($: EngineInterface) =>
-  Promise.allSettled([refreshDevServer($), refreshUtcOffset($), refreshCommits($), refreshAgents($)])
+  Promise.allSettled([refreshDevServer($), refreshUtcOffset($), refreshAgents($)])
 
 // 마지막으로 기록한 메인 루프의 effort. 모델 요청마다 불리므로 값이 같으면 상태를 읽지도 쓰지도 않는다.
 let recordedEffort: string | undefined
@@ -445,17 +311,6 @@ export const register: Register = on => {
     return { text: needsHint ? `${text}\n${FULLSCREEN_HINT}` : text }
   })
 
-  // 커밋 목록은 git을 실행한 셸 명령 뒤에만 다시 읽는다. 세션 밖 터미널에서 만든 커밋은 다음 git 명령이나 /usage-panel에서 반영된다.
-  for (const tool of SHELL_TOOLS) {
-    on('tool.call', { tool }, async ($, e, next) => {
-      const ran = await next(e)
-      // 세션이 먼저 끝나면 갱신이 거부될 수 있다. 다음 git 명령에서 다시 읽으므로 무시한다.
-      if (findGitCalls(e.command).length > 0) refreshCommits($).catch(() => undefined)
-
-      return ran
-    })
-  }
-
   // /clear 후에는 대화가 사라져 이동할 위치가 없으므로 질문 로그도 비운다.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
@@ -486,7 +341,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
 
     // 세션 시작 시점에는 화면 모드를 알 수 없어 처음 그릴 때 확인한다. 모바일 앱도 false라고 알리므로 터미널만 본다.
     if (!isFullscreenChecked && e.surface === 'terminal' && e.viewport?.isFullscreen === false) {
@@ -500,7 +355,6 @@ export const register: Register = on => {
     const offset = await read($, utcOffsetMinutes)
     const model = await read($, modelName)
     const effort = await read($, effortLevel)
-    const groups = await read($, commitGroups)
     const viewedAgentId = e.props.view.agentId
     const agentRows = await read($, agents)
     const activeAgents = agentRows.filter(agent => ACTIVE_STATUSES.has(agent.status))
@@ -637,31 +491,6 @@ export const register: Register = on => {
               <Text color={AGENT_COLOR}>◀◀◀ 메인으로 돌아가기</Text>
             </Button>
           )}
-        </Box>
-        <Box flexDirection="column" gap={1} borderStyle="round" borderColor={COMMIT_COLOR} paddingX={1}>
-          <Text bold color={COMMIT_COLOR}>
-            커밋 로그
-          </Text>
-          {groups.length === 0 && <Text dimColor>이번 세션의 커밋이 없습니다.</Text>}
-          {groups.map(group => (
-            <Box flexDirection="column">
-              <Text bold>{clip(group.branch, width)}</Text>
-              {group.commits.map(commit => (
-                <Text>
-                  {commit.url === undefined ? (
-                    <Text color={COMMIT_COLOR}>{commit.hash}</Text>
-                  ) : (
-                    <Link href={commit.url}>
-                      <Text color={COMMIT_COLOR} underline>
-                        {commit.hash}
-                      </Text>
-                    </Link>
-                  )}{' '}
-                  <Text dimColor>{clip(commit.subject, width - commit.hash.length - 1)}</Text>
-                </Text>
-              ))}
-            </Box>
-          ))}
         </Box>
         <Box flexDirection="column" borderStyle="round" borderColor={QUESTION_COLOR} paddingX={1}>
           <Text bold color={QUESTION_COLOR}>

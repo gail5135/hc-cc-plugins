@@ -1,6 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
-import { commitUrl } from '../register'
 
 const NOW = Date.parse('2026-11-02T00:00:00Z')
 const PANE = {
@@ -17,10 +16,7 @@ const PANE = {
   },
 } as const
 
-// git var GIT_AUTHOR_IDENT의 출력
-const IDENT = '이해창 <hc@example.com> 1794967186 +0900\n'
-
-// session.start는 프로세스를 띄우는 갱신(개발 서버, 브랜치, 시간대, 커밋, subagent)을 기다리지 않는다.
+// session.start는 프로세스를 띄우는 갱신(개발 서버, 브랜치, 시간대, subagent)을 기다리지 않는다.
 // 그래서 session.start를 부르는 테스트는 mock.clock으로 타이머를 붙잡아 두고, settle()로 그 갱신을 끝까지 돌린 뒤 확인한다.
 
 test('측정값을 받으면 컨텍스트, 5시간, 주간 사용량과 남은 시간을 표시한다', async ($, on) => {
@@ -267,123 +263,6 @@ test('/clear 하면 질문 로그를 비운다', async ($, on) => {
   await ui.unmount()
 })
 
-test('세션의 커밋을 브랜치별로 표시하고, 커밋이 없는 워크트리는 숨긴다', async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'usage-panel' } }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('process.run', (_, e) => {
-    const argv = e.argv.join(' ')
-    const stdout = argv.includes('worktree list')
-      ? 'worktree /a\nHEAD 1\nbranch refs/heads/develop\n\nworktree /b\nHEAD 2\nbranch refs/heads/feature/x\n\nworktree /c\nHEAD 3\ndetached\n\n'
-      : argv.includes('var GIT_AUTHOR_IDENT')
-        ? IDENT
-        : argv.includes('-C /b log')
-          ? 'abc1234\tabc1234def5678\tfeat: 새 기능\n'
-          : argv.includes('-C /b remote get-url origin')
-            ? 'git@github.com:hc/sample.git\n'
-            : argv.includes('-C /b remote')
-              ? 'origin\n'
-              : ''
-
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'feature/x' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'abc1234 feat: 새 기능' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'develop' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('원격이 없는 저장소의 커밋은 해시를 링크 없이 표시한다', async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'usage-panel' } }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('process.run', (_, e) => {
-    const argv = e.argv.join(' ')
-    const stdout = argv.includes('worktree list')
-      ? 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n'
-      : argv.includes('var GIT_AUTHOR_IDENT')
-        ? IDENT
-        : argv.includes('-C /b log')
-          ? 'abc1234\tabc1234def5678\tfix: 고침\n'
-          : ''
-
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'abc1234 fix: 고침' })).toBeDefined()
-  expect(await ui.find({ type: 'Link' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('브랜치가 따라가는 원격의 웹 커밋 페이지로 해시를 링크한다', async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'usage-panel' } }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('process.run', (_, e) => {
-    const argv = e.argv.join(' ')
-    const stdout = argv.includes('worktree list')
-      ? 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n'
-      : argv.includes('var GIT_AUTHOR_IDENT')
-        ? IDENT
-        : argv.includes('-C /b log')
-          ? 'abc1234\tabc1234def5678\tfix: 고침\n'
-          : argv.includes('config branch.main.remote')
-            ? 'upstream\n'
-            : argv.includes('remote get-url upstream')
-              ? 'https://gitlab.com/group/sub/repo.git\n'
-              : argv.includes('remote get-url origin')
-                ? 'git@github.com:hc/fork.git\n'
-                : argv.endsWith('-C /b remote')
-                  ? 'origin\nupstream\n'
-                  : ''
-
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const link = await ui.find({ type: 'Link', text: 'abc1234' })
-  expect(link?.props.href).toBe('https://gitlab.com/group/sub/repo/-/commit/abc1234def5678')
-  await ui.unmount()
-})
-
-const REMOTES: [remote: string, expected: string | undefined][] = [
-  ['git@github.com:hc/repo.git', 'https://github.com/hc/repo/commit/SHA'],
-  ['https://github.com/hc/repo', 'https://github.com/hc/repo/commit/SHA'],
-  ['https://token@github.com/hc/repo.git', 'https://github.com/hc/repo/commit/SHA'],
-  ['ssh://git@gitlab.example.com:2222/group/sub/repo.git', 'https://gitlab.example.com/group/sub/repo/-/commit/SHA'],
-  ['http://gitlab.local:8080/group/repo.git', 'http://gitlab.local:8080/group/repo/-/commit/SHA'],
-  ['git@bitbucket.org:team/repo.git', 'https://bitbucket.org/team/repo/commits/SHA'],
-  ['git@ssh.dev.azure.com:v3/org/proj/repo', 'https://dev.azure.com/org/proj/_git/repo/commit/SHA'],
-  ['https://org@dev.azure.com/org/proj/_git/repo', 'https://dev.azure.com/org/proj/_git/repo/commit/SHA'],
-  ['git@codeberg.org:hc/repo.git', 'https://codeberg.org/hc/repo/commit/SHA'],
-  ['/srv/git/repo.git', undefined],
-  ['file:///srv/git/repo.git', undefined],
-]
-
-test('원격 주소 형식마다 웹 커밋 주소를 만든다', () => {
-  for (const [remote, expected] of REMOTES) {
-    expect(commitUrl(remote, 'SHA')).toBe(expected)
-  }
-})
-
 test('실행 중인 subagent를 먼저 표시하고 끝난 항목은 뒤에 표시한다', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -624,30 +503,6 @@ for (const [bodyColumns, cells] of BAR_WIDTHS) {
 
 type Env = Parameters<Parameters<typeof test>[1]>
 
-// 세션을 시작하고, 그 뒤에 실행된 git 명령만 모은다.
-// session.start는 갱신을 기다리지 않으므로 settle()로 시작 갱신을 끝낸 뒤부터 모은다.
-const startRecording = async ($: Env[0], on: Env[1]) => {
-  const clock = mock.clock(on, { now: NOW })
-  const ran: string[] = []
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'usage-panel' } }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('tool.call', () => ({ result: {} }))
-  on('process.run', (_, e) => {
-    if (e.argv[0] === 'git') ran.push(e.argv.join(' '))
-    const stdout = e.argv.includes('worktree') ? 'worktree /a\nHEAD 1\nbranch refs/heads/main\n\n' : ''
-
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  ran.length = 0
-
-  return { clock, ran, worktreeLists: () => ran.filter(argv => argv.includes('worktree list')).length }
-}
-
 // session.start에 필요한 응답을 걸고, 프로세스 실행은 run이 명령줄(공백으로 이은 argv)을 보고 답한다.
 // 돌려주는 시계의 settle()이 session.start가 기다리지 않고 시작한 갱신을 끝까지 돌린다.
 const answerStart = (on: Parameters<TestBody>[1], run: (argv: string) => { exitCode: number; stdout: string }) => {
@@ -663,44 +518,21 @@ const answerStart = (on: Parameters<TestBody>[1], run: (argv: string) => { exitC
   return clock
 }
 
-test('주기 갱신에서는 브랜치만 읽고 커밋 목록은 다시 읽지 않는다', async ($, on) => {
-  const { clock, ran, worktreeLists } = await startRecording($, on)
+test('주기 갱신에서 git은 현재 브랜치를 읽을 때만 실행한다', async ($, on) => {
+  const ran: string[] = []
+  const clock = answerStart(on, argv => {
+    if (argv.startsWith('git ')) ran.push(argv)
 
+    return { exitCode: 0, stdout: argv === 'git branch --show-current' ? 'main\n' : '' }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  ran.length = 0
   await clock.advance(60_000)
 
-  expect(ran.some(argv => argv.includes('branch --show-current'))).toBe(true)
-  expect(worktreeLists()).toBe(0)
-  expect(ran.some(argv => argv.includes(' log '))).toBe(false)
-})
-
-const SHELL_CASES: [tool: 'Bash' | 'PowerShell', command: string, refreshes: boolean][] = [
-  ['Bash', 'git status', true],
-  ['Bash', 'cd repo && git -C . log -1', true],
-  ['PowerShell', 'git log -1', true],
-  ['Bash', 'ls -la', false],
-  ['Bash', 'cat .git/config', false],
-  ['PowerShell', 'Get-ChildItem', false],
-]
-
-for (const [tool, command, refreshes] of SHELL_CASES) {
-  test(`${tool} \`${command}\` 뒤에 커밋 목록을 ${refreshes ? '다시 읽는다' : '다시 읽지 않는다'}`, async ($, on) => {
-    const { clock, worktreeLists } = await startRecording($, on)
-
-    await $.tool.call({ tool, command } as never)
-    await clock.settle()
-
-    expect(worktreeLists()).toBe(refreshes ? 1 : 0)
-  })
-}
-
-test('커밋 목록을 읽는 중에 들어온 갱신 요청은 끝난 뒤 한 번으로 합친다', async ($, on) => {
-  const { clock, worktreeLists } = await startRecording($, on)
-
-  await Promise.all([1, 2, 3, 4].map(() => $.tool.call({ tool: 'Bash', command: 'git status' })))
-  await clock.settle()
-
-  expect(worktreeLists()).toBeGreaterThan(0)
-  expect(worktreeLists()).toBeLessThanOrEqual(2)
+  expect(ran.length).toBeGreaterThan(0)
+  expect([...new Set(ran)]).toEqual(['git branch --show-current'])
 })
 
 const MAIN_SCREEN = { columns: 148, rows: 40, isFullscreen: false }
@@ -779,61 +611,6 @@ for (const isFullscreen of [false, true]) {
     expect(ran.text?.includes('/tui fullscreen')).toBe(!isFullscreen)
   })
 }
-
-test('커밋 로그는 작성자 이메일이 정확히 같은 커밋만 찾는다', async ($, on) => {
-  const logs: string[] = []
-  const clock = answerStart(on, argv => {
-    if (argv.includes(' log ')) logs.push(argv)
-
-    return argv.includes('worktree list')
-      ? { exitCode: 0, stdout: 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n' }
-      : { exitCode: 0, stdout: argv.includes('var GIT_AUTHOR_IDENT') ? IDENT : '' }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  expect(logs).toHaveLength(1)
-  expect(logs[0]).toContain(' --author=<hc@example.com> --fixed-strings --regexp-ignore-case ')
-})
-
-test('작성자를 알 수 없으면 커밋 로그를 읽지 않는다', async ($, on) => {
-  const commands: string[] = []
-  const clock = answerStart(on, argv => {
-    commands.push(argv)
-
-    return argv.includes('worktree list')
-      ? { exitCode: 0, stdout: 'worktree /b\nHEAD 2\nbranch refs/heads/main\n\n' }
-      : { exitCode: argv.includes('var GIT_AUTHOR_IDENT') ? 128 : 0, stdout: '' }
-  })
-
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  expect(commands.some(one => one.includes('var GIT_AUTHOR_IDENT'))).toBe(true)
-  expect(commands.some(one => one.includes(' log '))).toBe(false)
-})
-
-test('git을 부른 Bash 명령 뒤에만 커밋 로그를 다시 읽는다', async ($, on) => {
-  const lists: string[] = []
-  const clock = mock.clock(on, { now: NOW })
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: [] } }))
-  on('process.run', (_, e) => {
-    if (e.argv.includes('worktree')) lists.push(e.argv.join(' '))
-
-    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-  })
-  on('tool.call', () => ({ result: {} }))
-
-  await $.tool.call({ tool: 'Bash', command: 'ls -la' })
-  await $.tool.call({ tool: 'Bash', command: 'grep -rn "git log" docs' })
-  await clock.settle()
-  expect(lists).toEqual([])
-
-  await $.tool.call({ tool: 'Bash', command: 'git status' })
-  await clock.settle()
-  expect(lists).toEqual(['git worktree list --porcelain'])
-})
 
 test('칸에 딱 맞는 질문은 자르지 않고, 넘치는 질문만 …으로 자른다', async ($, on) => {
   on('clock.now', () => ({ value: NOW }))
