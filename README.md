@@ -27,7 +27,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 
 | Mod | 적용 범위 | 역할 |
 |---|---|---|
-| [`usage-panel`](mods/usage-panel) | 모든 프로젝트 | 사용량, subagent, 커밋, 질문 로그를 패널에 표시 |
+| [`usage-panel`](mods/usage-panel) | 모든 프로젝트 | 사용량, subagent, 질문 로그를 패널에 표시 |
 | [`git-guard`](mods/git-guard) | 모든 프로젝트 | 명시적인 지시가 없는 `git push` 차단 |
 | [`commit-trailer`](mods/commit-trailer) | 모든 프로젝트 | Claude가 만드는 커밋에 모델, effort, 연락처 trailer 추가 |
 | [`choice-table`](mods/choice-table) | 모든 프로젝트 | 선택지를 줄 때 의견, 위험도, 작업량을 담은 표로 답하게 함 |
