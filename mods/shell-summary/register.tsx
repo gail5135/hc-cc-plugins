@@ -1,4 +1,8 @@
+import { atom, read, update } from 'claude-code'
 import type { PromptComposeSection, Register } from 'claude-code'
+
+// 묶음 안에서 사용자가 펼친 셸 호출의 tool_use_id
+const expandedCalls = atom({ plugin: 'hc-cc-plugins', key: 'shellExpanded' } as const, [] as string[])
 
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 const MAX_SUMMARY = 80
@@ -36,6 +40,35 @@ type CallState = { isRunning: boolean; isErrored: boolean; isInterrupted: boolea
 
 const statusMark = ({ isRunning, isErrored, isInterrupted }: CallState): [string, 'inactive' | 'error' | 'warning' | 'success'] =>
   isInterrupted ? ['■', 'inactive'] : isErrored ? ['✗', 'error'] : isRunning ? ['●', 'warning'] : ['✓', 'success']
+
+const LINK_BASE = 'https://shell-summary.invalid/'
+const MAX_OUTPUT_LINES = 30
+
+export const linkFor = (id: string) => `${LINK_BASE}${encodeURIComponent(id)}`
+
+const escapeLinkText = (text: string) => text.replace(/[\\[\]`*_<>]/g, char => `\\${char}`)
+
+export const toggled = (ids: readonly string[], id: string) =>
+  ids.includes(id) ? ids.filter(one => one !== id) : [...ids, id]
+
+// 펼친 호출 아래에 보여 줄 명령어와 출력. 출력이 길면 끝부분만 남긴다.
+export const detailOf = (input: unknown, output: unknown): string[] => {
+  const { command } = (input ?? {}) as ShellInput
+  const lines = typeof command === 'string' ? command.trim().split('\n').map((line, index) => `${index === 0 ? '$' : '>'} ${line}`) : []
+
+  const result = (output ?? {}) as { stdout?: unknown; stderr?: unknown }
+  const text =
+    typeof output === 'string'
+      ? output
+      : [result.stdout, result.stderr]
+          .filter((part): part is string => typeof part === 'string')
+          .map(part => part.replace(/\s+$/, ''))
+          .filter(part => part !== '')
+          .join('\n')
+  const body = text.replace(/\s+$/, '').split('\n').filter((line, index, all) => all.length > 1 || line !== '')
+  const shown = body.length > MAX_OUTPUT_LINES ? [`… 앞의 ${body.length - MAX_OUTPUT_LINES}줄 생략`, ...body.slice(-MAX_OUTPUT_LINES)] : body
+  return [...lines, ...shown]
+}
 
 const TARGET_FIELDS = ['file_path', 'path', 'pattern', 'url', 'query']
 
@@ -76,22 +109,57 @@ export const register: Register = on => {
 
   // 엔진은 끝난 읽기, 검색 명령을 'Ran 3 shell commands' 같은 한 줄로 접는다.
   // 셸 호출이 든 묶음은 접지 않고 호출마다 한 줄씩 남겨서, 이전에 한 작업을 계속 볼 수 있게 한다.
+  // 엔진은 묶음을 클릭하면 모든 호출을 한꺼번에 펼치므로(isExpanded), 그 값은 보지 않고 호출마다 따로 펼친다.
+  // fullscreen의 ctrl+o 화면은 묶음 없이 호출마다 ToolUse 줄로 그리므로, 거기서는 원래 줄을 모두 볼 수 있다.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
-    const { calls, isExpanded, isCallsOnly } = e.props
+    const { calls, isCallsOnly } = e.props
     const hasShell = calls.some(call => SHELL_TOOLS.has(call.tool))
-    if (!hasShell || isExpanded || isCallsOnly !== true || e.surface !== 'terminal') return next(e)
+    if (!hasShell || isCallsOnly !== true || e.surface !== 'terminal') return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Markdown, Text } = $.ui.resolve(e)
+    const expanded = await read($, expandedCalls)
+
     return (
       <Box flexDirection="column">
         {calls.map((call, index) => {
           const [mark, color] = statusMark(call)
-          const isShell = SHELL_TOOLS.has(call.tool)
+          const id = call.tool_use_id ?? String(index)
+          const state = call.isRunning ? ' 실행 중' : ''
+
+          if (!SHELL_TOOLS.has(call.tool) || call.tool_use_id === undefined) {
+            const label = SHELL_TOOLS.has(call.tool) ? summarize(call.input) : describeOther(call.tool, call.input)
+            return (
+              <Box key={id}>
+                <Text color={color}>{mark} </Text>
+                <Text dimColor={!SHELL_TOOLS.has(call.tool)}>{label}</Text>
+                <Text dimColor>{state}</Text>
+              </Box>
+            )
+          }
+
+          // 요약 문장을 링크로 그려서, 클릭하면 이 호출만 펼치고 접는다.
+          const isOpen = expanded.includes(id)
+          const href = linkFor(id)
           return (
-            <Box key={call.tool_use_id ?? String(index)}>
-              <Text color={color}>{mark} </Text>
-              {isShell ? <Text>{summarize(call.input)}</Text> : <Text dimColor>{describeOther(call.tool, call.input)}</Text>}
-              {call.isRunning ? <Text dimColor> 실행 중</Text> : null}
+            <Box key={id} flexDirection="column">
+              <Box>
+                <Text color={color}>{mark} </Text>
+                <Markdown
+                  key={`call:${id}`}
+                  text={`[${escapeLinkText(summarize(call.input))}](${href})${state} ${isOpen ? '▾' : '▸'}`}
+                  pressableLinks={[href]}
+                  onLinkPress={() => update($, expandedCalls, ids => toggled(ids, id))}
+                />
+              </Box>
+              {isOpen ? (
+                <Box flexDirection="column" paddingLeft={2}>
+                  {detailOf(call.input, call.output).map((line, row) => (
+                    <Text key={String(row)} dimColor={row === 0}>
+                      {line}
+                    </Text>
+                  ))}
+                </Box>
+              ) : null}
             </Box>
           )
         })}
