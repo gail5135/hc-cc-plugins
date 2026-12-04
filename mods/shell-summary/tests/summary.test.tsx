@@ -1,0 +1,91 @@
+import { expect, test } from 'claude-code/testing'
+import { RULE, SECTION_ID, summarize } from '../register'
+
+const row = (props: Record<string, unknown>) =>
+  ({
+    plugin: 'hc-cc-plugins',
+    component: 'ToolUse',
+    requestId: 'toolu_1',
+    surface: 'terminal',
+    props: {
+      tool_use_id: 'toolu_1',
+      tool: 'Bash',
+      input: { command: 'git status --short', description: '작업 트리에서 바뀐 파일을 확인합니다' },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+      isExpanded: false,
+      ...props,
+    },
+  }) as const
+
+test('description이 있으면 그 문장을 요약으로 쓴다', () => {
+  expect(summarize({ command: 'ls', description: '  파일 목록을 봅니다\n둘째 줄' })).toBe('파일 목록을 봅니다')
+})
+
+test('description이 없으면 명령의 첫 단어로 요약을 만든다', () => {
+  expect(summarize({ command: 'npm run build && npm test' })).toBe('npm 명령을 실행합니다')
+  expect(summarize({})).toBe('셸 명령을 실행합니다')
+})
+
+test('긴 description은 잘라서 한 줄로 만든다', () => {
+  expect(summarize({ description: '가'.repeat(200) })).toHaveLength(80)
+})
+
+test('실행 중인 셸 호출은 명령어 대신 요약과 상태를 보여 준다', async $ => {
+  const ui = await $.ui.mount(row({ isRunning: true }))
+
+  expect(await ui.find({ type: 'Text', text: '작업 트리에서 바뀐 파일을 확인합니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' 실행 중' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /git status/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('끝난 호출은 성공과 실패를 표시한다', async $ => {
+  const done = await $.ui.mount(row({}))
+  expect(await done.find({ type: 'Text', text: '✓ ' })).toBeDefined()
+  await done.unmount()
+
+  const failed = await $.ui.mount(row({ isErrored: true }))
+  expect(await failed.find({ type: 'Text', text: '✗ ' })).toBeDefined()
+  await failed.unmount()
+})
+
+test('ctrl+o로 펼친 화면에서는 요약으로 바꾸지 않는다', async $ => {
+  const ui = await $.ui.mount(row({ isExpanded: true }))
+
+  expect(await ui.find({ type: 'Text', text: '작업 트리에서 바뀐 파일을 확인합니다' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Windows의 PowerShell 호출도 요약해서 보여 준다', async $ => {
+  const ui = await $.ui.mount(
+    row({ tool: 'PowerShell', input: { command: 'Get-ChildItem -Recurse', description: '하위 폴더의 파일을 모두 나열합니다' } }),
+  )
+
+  expect(await ui.find({ type: 'Text', text: '하위 폴더의 파일을 모두 나열합니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Get-ChildItem/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('셸이 아닌 도구는 건드리지 않는다', async $ => {
+  const ui = await $.ui.mount(row({ tool: 'Read', input: { file_path: '/a' } }))
+
+  expect(await ui.find({ type: 'Text', text: '✓ ' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('시스템 프롬프트에 셸 설명 규칙을 붙인다', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' }] }))
+
+  const { sections } = await $.prompt.compose({
+    model: 'claude-opus-5-5',
+    promptModel: 'claude-opus-5-5',
+    surfaces: ['terminal'],
+    tools: [],
+    outputStyle: null,
+    traits: [],
+  })
+
+  expect(sections).toContainEqual({ id: SECTION_ID, text: RULE, scope: 'session' })
+})

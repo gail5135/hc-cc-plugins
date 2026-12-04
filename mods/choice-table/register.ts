@@ -1,4 +1,4 @@
-import type { Register } from 'claude-code'
+import type { PromptComposeSection } from 'claude-code'
 
 export const SECTION_ID = 'hc-cc-plugins:choice-table'
 
@@ -25,10 +25,4 @@ export const RULE = `# 선택지는 표로 제시
 이 규칙은 고를 선택지를 줄 때만 적용한다. 차례대로 할 작업 단계나 답이 하나뿐인 설명은 평소대로 쓴다.
 AskUserQuestion 도구로 물을 때는 그 대화창에 본문이 보이지 않을 수 있으므로, 각 option의 description에 의견, 위험도, 작업량을 짧게 담는다.`
 
-export const register: Register = on => {
-  on('prompt.compose', async ($, e, next) => {
-    const { sections } = await next(e)
-
-    return { sections: [...sections, { id: SECTION_ID, text: RULE, scope: 'session' }] }
-  })
-}
+export const section: PromptComposeSection = { id: SECTION_ID, text: RULE, scope: 'session' }

@@ -13,8 +13,8 @@ test('시스템 프롬프트 끝에 선택지 표 규칙을 session 섹션으로
     traits: [],
   })
 
-  expect(sections.map(s => s.id)).toEqual(['intro', SECTION_ID])
-  expect(sections.at(-1)).toEqual({ id: SECTION_ID, text: RULE, scope: 'session' })
+  expect(sections[0]?.id).toBe('intro')
+  expect(sections).toContainEqual({ id: SECTION_ID, text: RULE, scope: 'session' })
 })
 
 test('기본 열과 추가 열을 모두 규칙에 담는다', () => {

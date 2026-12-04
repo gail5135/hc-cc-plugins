@@ -1,0 +1,68 @@
+import type { PromptComposeSection, Register } from 'claude-code'
+
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
+const MAX_SUMMARY = 80
+
+export const SECTION_ID = 'hc-cc-plugins:shell-summary'
+
+// 셸 도구 호출 줄에 보여 줄 한 문장을 description에 담도록 모델에게 알려 준다.
+export const RULE = `# 셸 명령 설명
+
+Bash나 PowerShell 같은 셸 도구를 호출할 때 description에는 이 명령이 무슨 작업을 하는지를 한국어 한 문장으로 쓴다.
+- 사용자는 명령어 대신 이 문장만 보고 작업을 파악하므로, 명령어나 플래그를 옮겨 적지 말고 작업의 목적과 대상을 쓴다.
+- 예: "git status" → "작업 트리에서 바뀐 파일을 확인합니다", "npm test" → "단위 테스트를 실행합니다"
+- 40자 안팎으로 짧게 쓰고, 문장은 "~합니다"로 끝낸다.`
+
+export const section: PromptComposeSection = { id: SECTION_ID, text: RULE, scope: 'session' }
+
+type ShellInput = { command?: unknown; description?: unknown; run_in_background?: unknown }
+
+const firstLine = (text: string) => text.trim().split('\n')[0]?.trim() ?? ''
+
+const clip = (text: string) => (text.length > MAX_SUMMARY ? `${text.slice(0, MAX_SUMMARY - 1)}…` : text)
+
+// description이 있으면 그 문장을, 없으면 명령의 첫 단어로 만든 문장을 쓴다.
+export const summarize = (input: unknown): string => {
+  const { command, description } = (input ?? {}) as ShellInput
+  if (typeof description === 'string' && description.trim() !== '') return clip(firstLine(description))
+
+  const program = typeof command === 'string' ? firstLine(command).split(/\s+/)[0] : ''
+  return program ? `${clip(program)} 명령을 실행합니다` : '셸 명령을 실행합니다'
+}
+
+const isBackground = (input: unknown) => (input as ShellInput | undefined)?.run_in_background === true
+
+export const register: Register = on => {
+  // 셸 호출 줄을 요약 한 줄로 바꾼다. ctrl+o 화면에서는 원래 줄(명령어 전체)을 그대로 보여 준다.
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    const { tool, input, isRunning, isErrored, isInterrupted, isExpanded } = e.props
+    if (!SHELL_TOOLS.has(tool) || isExpanded === true || e.surface !== 'terminal') return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    const [mark, color] = isInterrupted
+      ? ['■', 'inactive']
+      : isErrored
+        ? ['✗', 'error']
+        : isRunning
+          ? ['●', 'warning']
+          : ['✓', 'success']
+    const state = isInterrupted ? ' 중단됨' : isRunning ? (isBackground(input) ? ' 백그라운드 실행 중' : ' 실행 중') : ''
+
+    return (
+      <Box>
+        <Text color={color}>{mark} </Text>
+        <Text>{summarize(input)}</Text>
+        <Text dimColor>{state}</Text>
+      </Box>
+    )
+  }).catch(($, e, next) => next(e))
+
+  // 접힌 상태에서는 성공한 결과를 숨긴다. 실패한 결과는 바로 봐야 하므로 그대로 둔다.
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    const { tool, isErrored, isExpanded } = e.props
+    if (!SHELL_TOOLS.has(tool) || isExpanded === true || isErrored || e.surface !== 'terminal') return next(e)
+
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  }).catch(($, e, next) => next(e))
+}

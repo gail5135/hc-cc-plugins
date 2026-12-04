@@ -19,6 +19,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 
 - 플러그인 하나에는 hooks 모듈을 하나만 둘 수 있습니다. 그래서 각 mod는 `register`를 내보내고, `hooks/register.ts`가 이를 차례로 부릅니다.
 - matcher 없는 같은 이벤트(`turn.step` 등)는 플러그인마다 한 번만 걸 수 있습니다. 여러 mod가 같은 이벤트를 써야 하면, 각 mod는 처리 함수를 `function` 선언으로 내보내고 `hooks/register.ts`에서 훅 하나로 묶습니다.
+- `prompt.compose`도 같은 이유로 `hooks/register.ts`에서 한 번만 걸고, 시스템 프롬프트에 규칙을 붙이는 mod는 `section`을 내보내 그 목록에 넣습니다.
 - 상태 키는 모두 `plugin: 'hc-cc-plugins'` 아래에 둡니다. mod끼리 키 이름이 겹치지 않게 하고, 새 키는 `types/index.d.ts`에 선언합니다.
 - git 명령을 다루는 mod는 `shared/git-command.ts`의 `findGitCalls`로 실제로 실행되는 git 호출을 찾습니다. 명령 글자를 정규식으로 직접 훑으면 따옴표나 heredoc 안의 글자까지 명령으로 봅니다.
 - 엔진은 mod가 어떤 상태를 읽고 쓰는지 소스에서 찾아냅니다. 그래서 `read`, `update`에는 atom을 직접 넘겨야 하고, atom을 인자로 받는 공용 함수를 만들면 모듈이 로드되지 않습니다.
@@ -31,6 +32,7 @@ skills/  agents/  commands/   스킬, 서브에이전트, 슬래시 커맨드 (�
 | [`git-guard`](mods/git-guard) | 모든 프로젝트 | 명시적인 지시가 없는 `git push` 차단 |
 | [`commit-trailer`](mods/commit-trailer) | 모든 프로젝트 | Claude가 만드는 커밋에 모델, effort, 연락처 trailer 추가 |
 | [`choice-table`](mods/choice-table) | 모든 프로젝트 | 선택지를 줄 때 의견, 위험도, 작업량을 담은 표로 답하게 함 |
+| [`shell-summary`](mods/shell-summary) | 모든 프로젝트 | 셸 명령 호출을 무슨 작업인지 알려 주는 한 문장으로 접어서 표시 |
 
 ### usage-panel
 
@@ -130,6 +132,21 @@ Contact: 홍길동 (gildong@example.com)
 - 차례대로 할 작업 단계나 답이 하나뿐인 설명은 평소처럼 씁니다.
 - `AskUserQuestion` 대화창으로 물을 때는 본문이 가려질 수 있어서, 각 선택지 설명에 의견, 위험도, 작업량을 짧게 넣습니다.
 - 규칙은 고정된 문구라 프롬프트 캐시를 깨지 않습니다. 열을 바꾸려면 `mods/choice-table/register.ts`의 `RULE`을 고칩니다.
+
+### shell-summary
+
+터미널에서 Bash, PowerShell 호출 줄을 명령어 대신 그 명령이 하는 작업을 설명하는 한 문장으로 보여 줍니다.
+
+```
+● 작업 트리에서 바뀐 파일을 확인합니다 실행 중
+✓ 단위 테스트를 실행합니다
+✗ 패키지 의존성을 설치합니다
+```
+
+- 문장은 Claude가 셸 도구를 부를 때 쓰는 `description`입니다. 시스템 프롬프트에 규칙을 붙여서, 이 문장을 명령어나 플래그가 아닌 작업의 목적을 담은 한국어 한 문장으로 쓰게 합니다.
+- `description`이 없으면 `npm 명령을 실행합니다`처럼 명령의 첫 단어로 문장을 만듭니다.
+- 성공한 결과는 접어서 숨기고, 실패한 결과는 바로 보이게 둡니다.
+- 명령어 전체와 출력은 ctrl+o(전체 기록 보기)로 펼쳐서 봅니다. 터미널에서는 대화 기록 속 줄을 클릭할 수 없어서, 클릭 대신 이 단축키를 씁니다.
 
 ## 설치
 
