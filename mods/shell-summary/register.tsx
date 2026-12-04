@@ -3,6 +3,9 @@ import type { PromptComposeSection, Register } from 'claude-code'
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 const MAX_SUMMARY = 80
 
+// 접힌 묶음 맨 위에 붙이는 제목 줄
+export const GROUP_TITLE = '<<< 실행된 셸 명령어들 >>>'
+
 export const SECTION_ID = 'hc-cc-plugins:shell-summary'
 
 // 셸 도구 호출 줄에 보여 줄 한 문장을 description에 담도록 모델에게 알려 준다.
@@ -66,10 +69,11 @@ export const register: Register = on => {
     )
     if (isExpanded !== true) return title
 
+    // 펼친 호출끼리 구분되도록 위에 빈 줄을 두고, 엔진의 원래 줄이 위에 두는 빈 줄은 당겨서 제목에 붙인다.
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" marginTop={1}>
         {title}
-        {await next(e)}
+        <Box marginTop={-1}>{await next(e)}</Box>
       </Box>
     )
   }).catch(($, e, next) => next(e))
@@ -84,6 +88,11 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
+        <Box marginTop={1}>
+          <Text bold dimColor>
+            {GROUP_TITLE}
+          </Text>
+        </Box>
         {calls.map((call, index) => {
           const [mark, color] = statusMark(call)
           const isShell = SHELL_TOOLS.has(call.tool)

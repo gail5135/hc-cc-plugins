@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { describeOther, RULE, SECTION_ID, summarize } from '../register'
+import { describeOther, GROUP_TITLE, RULE, SECTION_ID, summarize } from '../register'
 
 const row = (props: Record<string, unknown>) =>
   ({
@@ -120,6 +120,7 @@ const group = (props: Record<string, unknown>) =>
 test('셸 호출이 든 묶음은 한 줄로 접지 않고 호출마다 요약 줄을 남긴다', async $ => {
   const ui = await $.ui.mount(group({}))
 
+  expect(await ui.find({ type: 'Text', text: GROUP_TITLE })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '최근 커밋을 확인합니다' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Read /repo/a.ts' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '폴더 목록을 봅니다' })).toBeDefined()
@@ -136,6 +137,7 @@ test('셸 호출이 없거나 다른 줄이 섞인 묶음은 엔진에 맡긴다
 
   const mixed = await $.ui.mount(group({ isCallsOnly: false }))
   expect(await mixed.find({ type: 'Text', text: '최근 커밋을 확인합니다' })).toBeUndefined()
+  expect(await mixed.find({ type: 'Text', text: GROUP_TITLE })).toBeUndefined()
   await mixed.unmount()
 })
 
