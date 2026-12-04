@@ -32,6 +32,20 @@ export const summarize = (input: unknown): string => {
 
 const isBackground = (input: unknown) => (input as ShellInput | undefined)?.run_in_background === true
 
+type CallState = { isRunning: boolean; isErrored: boolean; isInterrupted: boolean }
+
+const statusMark = ({ isRunning, isErrored, isInterrupted }: CallState): [string, 'inactive' | 'error' | 'warning' | 'success'] =>
+  isInterrupted ? ['■', 'inactive'] : isErrored ? ['✗', 'error'] : isRunning ? ['●', 'warning'] : ['✓', 'success']
+
+const TARGET_FIELDS = ['file_path', 'path', 'pattern', 'url', 'query']
+
+// 셸이 아닌 호출은 도구 이름과 대상(파일 경로, 검색어 등)만 짧게 적는다.
+export const describeOther = (tool: string, input: unknown): string => {
+  const fields = (input ?? {}) as Record<string, unknown>
+  const target = TARGET_FIELDS.map(key => fields[key]).find(value => typeof value === 'string')
+  return typeof target === 'string' ? `${tool} ${clip(firstLine(target))}` : tool
+}
+
 export const register: Register = on => {
   // 셸 호출 줄을 요약 한 줄로 바꾼다. 클릭이나 ctrl+o로 펼치면 요약 줄 아래에 원래 줄(명령어 전체)을 붙인다.
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
@@ -39,13 +53,7 @@ export const register: Register = on => {
     if (!SHELL_TOOLS.has(tool) || e.surface !== 'terminal') return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
-    const [mark, color] = isInterrupted
-      ? ['■', 'inactive']
-      : isErrored
-        ? ['✗', 'error']
-        : isRunning
-          ? ['●', 'warning']
-          : ['✓', 'success']
+    const [mark, color] = statusMark(e.props)
     const state = isInterrupted ? ' 중단됨' : isRunning ? (isBackground(input) ? ' 백그라운드 실행 중' : ' 실행 중') : ''
 
     const title = (
@@ -62,6 +70,31 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {title}
         {await next(e)}
+      </Box>
+    )
+  }).catch(($, e, next) => next(e))
+
+  // 엔진은 끝난 읽기, 검색 명령을 'Ran 3 shell commands' 같은 한 줄로 접는다.
+  // 셸 호출이 든 묶음은 접지 않고 호출마다 한 줄씩 남겨서, 이전에 한 작업을 계속 볼 수 있게 한다.
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls, isExpanded, isCallsOnly } = e.props
+    const hasShell = calls.some(call => SHELL_TOOLS.has(call.tool))
+    if (!hasShell || isExpanded || isCallsOnly !== true || e.surface !== 'terminal') return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {calls.map((call, index) => {
+          const [mark, color] = statusMark(call)
+          const isShell = SHELL_TOOLS.has(call.tool)
+          return (
+            <Box key={call.tool_use_id ?? String(index)}>
+              <Text color={color}>{mark} </Text>
+              {isShell ? <Text>{summarize(call.input)}</Text> : <Text dimColor>{describeOther(call.tool, call.input)}</Text>}
+              {call.isRunning ? <Text dimColor> 실행 중</Text> : null}
+            </Box>
+          )
+        })}
       </Box>
     )
   }).catch(($, e, next) => next(e))

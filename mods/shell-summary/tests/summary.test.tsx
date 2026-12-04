@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { RULE, SECTION_ID, summarize } from '../register'
+import { describeOther, RULE, SECTION_ID, summarize } from '../register'
 
 const row = (props: Record<string, unknown>) =>
   ({
@@ -96,4 +96,50 @@ test('시스템 프롬프트에 셸 설명 규칙을 붙인다', async ($, on) =
   })
 
   expect(sections).toContainEqual({ id: SECTION_ID, text: RULE, scope: 'session' })
+})
+
+const group = (props: Record<string, unknown>) =>
+  ({
+    plugin: 'hc-cc-plugins',
+    component: 'ToolGroup',
+    requestId: 'group_1',
+    surface: 'terminal',
+    props: {
+      calls: [
+        { tool_use_id: 'a', tool: 'Bash', input: { command: 'git log', description: '최근 커밋을 확인합니다' }, isRunning: false, isErrored: false, isInterrupted: false },
+        { tool_use_id: 'b', tool: 'Read', input: { file_path: '/repo/a.ts' }, isRunning: false, isErrored: false, isInterrupted: false },
+        { tool_use_id: 'c', tool: 'Bash', input: { command: 'ls', description: '폴더 목록을 봅니다' }, isRunning: true, isErrored: false, isInterrupted: false },
+      ],
+      isActive: false,
+      isExpanded: false,
+      isCallsOnly: true,
+      ...props,
+    },
+  }) as const
+
+test('셸 호출이 든 묶음은 한 줄로 접지 않고 호출마다 요약 줄을 남긴다', async $ => {
+  const ui = await $.ui.mount(group({}))
+
+  expect(await ui.find({ type: 'Text', text: '최근 커밋을 확인합니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Read /repo/a.ts' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '폴더 목록을 봅니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' 실행 중' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('셸 호출이 없거나 다른 줄이 섞인 묶음은 엔진에 맡긴다', async $ => {
+  const reads = await $.ui.mount(
+    group({ calls: [{ tool: 'Read', input: { file_path: '/a' }, isRunning: false, isErrored: false, isInterrupted: false }] }),
+  )
+  expect(await reads.find({ type: 'Text', text: 'Read /a' })).toBeUndefined()
+  await reads.unmount()
+
+  const mixed = await $.ui.mount(group({ isCallsOnly: false }))
+  expect(await mixed.find({ type: 'Text', text: '최근 커밋을 확인합니다' })).toBeUndefined()
+  await mixed.unmount()
+})
+
+test('셸이 아닌 호출은 도구 이름과 대상만 적는다', () => {
+  expect(describeOther('Grep', { pattern: 'TODO', path: '/repo' })).toBe('Grep /repo')
+  expect(describeOther('TodoWrite', { todos: [] })).toBe('TodoWrite')
 })
