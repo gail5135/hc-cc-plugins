@@ -33,10 +33,10 @@ export const summarize = (input: unknown): string => {
 const isBackground = (input: unknown) => (input as ShellInput | undefined)?.run_in_background === true
 
 export const register: Register = on => {
-  // 셸 호출 줄을 요약 한 줄로 바꾼다. ctrl+o 화면에서는 원래 줄(명령어 전체)을 그대로 보여 준다.
+  // 셸 호출 줄을 요약 한 줄로 바꾼다. 클릭이나 ctrl+o로 펼치면 요약 줄 아래에 원래 줄(명령어 전체)을 붙인다.
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { tool, input, isRunning, isErrored, isInterrupted, isExpanded } = e.props
-    if (!SHELL_TOOLS.has(tool) || isExpanded === true || e.surface !== 'terminal') return next(e)
+    if (!SHELL_TOOLS.has(tool) || e.surface !== 'terminal') return next(e)
 
     const { Box, Text } = $.ui.resolve(e)
     const [mark, color] = isInterrupted
@@ -48,11 +48,20 @@ export const register: Register = on => {
           : ['✓', 'success']
     const state = isInterrupted ? ' 중단됨' : isRunning ? (isBackground(input) ? ' 백그라운드 실행 중' : ' 실행 중') : ''
 
-    return (
+    const title = (
       <Box>
         <Text color={color}>{mark} </Text>
         <Text>{summarize(input)}</Text>
         <Text dimColor>{state}</Text>
+        <Text dimColor>{isExpanded === true ? ' ▾' : ' ▸'}</Text>
+      </Box>
+    )
+    if (isExpanded !== true) return title
+
+    return (
+      <Box flexDirection="column">
+        {title}
+        {await next(e)}
       </Box>
     )
   }).catch(($, e, next) => next(e))

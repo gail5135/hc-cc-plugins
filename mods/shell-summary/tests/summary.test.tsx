@@ -51,10 +51,18 @@ test('끝난 호출은 성공과 실패를 표시한다', async $ => {
   await failed.unmount()
 })
 
-test('ctrl+o로 펼친 화면에서는 요약으로 바꾸지 않는다', async $ => {
+test('접힌 줄은 펼칠 수 있다는 표시를 붙인다', async $ => {
+  const ui = await $.ui.mount(row({}))
+
+  expect(await ui.find({ type: 'Text', text: ' ▸' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('펼친 줄은 요약 제목을 남기고 그 아래에 원래 줄을 붙인다', async $ => {
   const ui = await $.ui.mount(row({ isExpanded: true }))
 
-  expect(await ui.find({ type: 'Text', text: '작업 트리에서 바뀐 파일을 확인합니다' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '작업 트리에서 바뀐 파일을 확인합니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' ▾' })).toBeDefined()
   await ui.unmount()
 })
 
