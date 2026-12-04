@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { describeOther, detailOf, linkFor, RULE, SECTION_ID, summarize, toggled } from '../register'
+import { describeOther, RULE, SECTION_ID, summarize } from '../register'
 
 const row = (props: Record<string, unknown>) =>
   ({
@@ -106,7 +106,7 @@ const group = (props: Record<string, unknown>) =>
     surface: 'terminal',
     props: {
       calls: [
-        { tool_use_id: 'a', tool: 'Bash', input: { command: 'git log', description: '최근 커밋을 확인합니다' }, isRunning: false, isErrored: false, isInterrupted: false, output: { stdout: 'c1cc803 fix\nec8ef9d fix\n', stderr: '' } },
+        { tool_use_id: 'a', tool: 'Bash', input: { command: 'git log', description: '최근 커밋을 확인합니다' }, isRunning: false, isErrored: false, isInterrupted: false },
         { tool_use_id: 'b', tool: 'Read', input: { file_path: '/repo/a.ts' }, isRunning: false, isErrored: false, isInterrupted: false },
         { tool_use_id: 'c', tool: 'Bash', input: { command: 'ls', description: '폴더 목록을 봅니다' }, isRunning: true, isErrored: false, isInterrupted: false },
       ],
@@ -120,43 +120,11 @@ const group = (props: Record<string, unknown>) =>
 test('셸 호출이 든 묶음은 한 줄로 접지 않고 호출마다 요약 줄을 남긴다', async $ => {
   const ui = await $.ui.mount(group({}))
 
-  expect(await ui.find({ type: 'Markdown', text: `[최근 커밋을 확인합니다](${linkFor('a')}) ▸` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '최근 커밋을 확인합니다' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Read /repo/a.ts' })).toBeDefined()
-  expect(await ui.find({ type: 'Markdown', text: `[폴더 목록을 봅니다](${linkFor('c')}) 실행 중 ▸` })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '폴더 목록을 봅니다' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' 실행 중' })).toBeDefined()
   await ui.unmount()
-})
-
-test('요약 링크를 누르면 그 호출만 펼치고, 다시 누르면 접는다', async $ => {
-  const ui = await $.ui.mount(group({}))
-
-  await ui.press({ key: 'call:a', link: { href: linkFor('a') } })
-  expect(await ui.find({ type: 'Text', text: '$ git log' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'c1cc803 fix' })).toBeDefined()
-  expect(await ui.find({ type: 'Markdown', text: `[폴더 목록을 봅니다](${linkFor('c')}) 실행 중 ▸` })).toBeDefined()
-
-  await ui.press({ key: 'call:a', link: { href: linkFor('a') } })
-  expect(await ui.find({ type: 'Text', text: '$ git log' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('엔진이 묶음 전체를 펼쳐도 호출마다 접힌 상태를 유지한다', async $ => {
-  const ui = await $.ui.mount(group({ isExpanded: true }))
-
-  expect(await ui.find({ type: 'Markdown', text: `[최근 커밋을 확인합니다](${linkFor('a')}) ▸` })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '$ git log' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('펼친 내용은 명령어와 출력이고, 긴 출력은 끝부분만 남긴다', () => {
-  expect(detailOf({ command: 'a &&\nb' }, { stdout: 'x\n', stderr: 'y' })).toEqual(['$ a &&', '> b', 'x', 'y'])
-  const long = detailOf({ command: 'seq 40' }, { stdout: Array.from({ length: 40 }, (_, i) => String(i + 1)).join('\n') })
-  expect(long[1]).toBe('… 앞의 10줄 생략')
-  expect(long.at(-1)).toBe('40')
-})
-
-test('펼친 목록에 넣고 빼기를 번갈아 한다', () => {
-  expect(toggled(['a'], 'b')).toEqual(['a', 'b'])
-  expect(toggled(['a', 'b'], 'a')).toEqual(['b'])
 })
 
 test('셸 호출이 없거나 다른 줄이 섞인 묶음은 엔진에 맡긴다', async $ => {

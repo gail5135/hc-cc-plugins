@@ -22,8 +22,6 @@ declare module 'claude-code' {
     'hc-cc-plugins': {
       // git-guard
       lastPrompt: LastPrompt
-      // shell-summary
-      shellExpanded: string[]
       // usage-panel
       snapshot: Shaped<UsageSnapshot | null>; questionPage: number | null; effortLevel: string; modelName: string; devServer: string; gitBranch: string; utcOffsetMinutes: number | null; agents: Shaped<AgentRow[]>; questions: Shaped<AskedQuestion[]> }
   }
