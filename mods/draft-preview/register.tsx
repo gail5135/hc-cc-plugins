@@ -28,6 +28,9 @@ const INPUT_SCHEMA = {
   required: ['path', 'content'],
 }
 
+// 테마 색 'claude'는 테마마다 달라서, 어느 테마에서나 같은 주황색이 나오도록 색을 직접 지정한다.
+export const PREVIEW_COLOR = '#D97757'
+
 type DraftInput = { path?: unknown; content?: unknown; note?: unknown }
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
@@ -69,7 +72,7 @@ export const register: Register = on => {
 
     const { Box, Text, Markdown } = $.ui.resolve(e)
     const { path, content, note } = readDraft(e.props.input)
-    const color = e.props.isErrored ? 'error' : 'claude'
+    const color = e.props.isErrored ? 'error' : PREVIEW_COLOR
 
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={color} paddingX={1} marginTop={1}>
