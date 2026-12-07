@@ -10,7 +10,7 @@
     {
       "name": "hc-cc-plugins",
       "source": "./",
-      "description": "사용량 패널, git 푸시 가드, 커밋 trailer, 선택지 표 규칙, 셸 명령 요약을 한 번에 설치합니다"
+      "description": "사용량 패널, git 푸시 가드, 커밋 trailer, 선택지 표 규칙, 셸 명령 요약, 문서 초안 미리보기를 한 번에 설치합니다"
     }
   ]
 }
